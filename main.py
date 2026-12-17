@@ -76,6 +76,13 @@ def _market_cycle(sup: Supervisor, src, last_ts: dict[str, int]) -> list[str]:
     items, _ = newsmod.fetch_all()
     sup.news.publish_assessments(items, int(time.time() * 1000))
     before = set(sup.broker.positions)
+    try:  # Makro agent: VIX va S&P 500 trendi
+        sup.macro.set_vix(src.candles("^VIX", "1d", limit=300))
+        sup.macro.set_spy(src.candles("SPY", "1d", limit=300))
+        now_ms = int(time.time() * 1000)
+        sup.office.set("macro", sup.macro.summary(now_ms), "alert" if sup.macro.gate({}, now_ms) else "work")
+    except Exception:
+        pass
     for sym in cfg.symbols:
         candles = src.candles(sym, cfg.timeframe, limit=300)
         if cfg.timeframe != "1d":

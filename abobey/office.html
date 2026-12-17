@@ -68,13 +68,13 @@
   let W = 0, H = 0, ox = 0, oy = 0, scale = 1;
 
   const COLORS = { supervisor:'#f2b84b', news:'#5ab0ff', market:'#4fd1c5', analyst:'#a78bfa',
-                   security:'#ff8a5c', risk:'#f472b6', execution:'#3ddc97', performance:'#facc15', earnings:'#60a5fa' };
+                   security:'#ff8a5c', risk:'#f472b6', execution:'#3ddc97', performance:'#facc15', earnings:'#60a5fa', macro:'#fb923c' };
   const HAIR = { supervisor:'#3b2a1a', news:'#1d1d1d', market:'#6b3e1f', analyst:'#2b2b2b',
-                 security:'#111', risk:'#7a4b24', execution:'#3a2414', performance:'#222', earnings:'#4a3020' };
+                 security:'#111', risk:'#7a4b24', execution:'#3a2414', performance:'#222', earnings:'#4a3020', macro:'#1a1a1a' };
   // Desk position (tile coords) for each agent. The agent sits just in front (+y) of it.
   const DESKS = { news:[2.2,2.2], market:[5.2,2.2], security:[8.7,2.2], supervisor:[13.2,2.4],
                   analyst:[2.2,6.4], execution:[5.2,6.4], risk:[8.7,6.4], performance:[13.2,6.8],
-                  earnings:[10.0,9.4] };
+                  earnings:[10.0,9.4], macro:[12.3,9.4] };
   const ZONES = [
     { x:0.6, y:0.8, w:6.6, h:3.2, c:'#18324a', label:"Yangiliklar va bozor" },
     { x:7.6, y:0.8, w:2.8, h:3.2, c:'#3a2630', label:"Xavfsizlik" },
@@ -174,7 +174,7 @@
   // ---------- demo (sahifa Abobey'siz ochilganda) ----------
   const DEMO_NAMES = { supervisor:'Bosh agent', news:'Yangiliklar agenti', market:'Bozor agenti', analyst:'Tahlilchi',
                        security:'Xavfsizlik', risk:'Risk menejeri', execution:'Ijrochi', performance:'Hisobchi',
-                       earnings:'Hisobot agenti' };
+                       earnings:'Hisobot agenti', macro:'Makro agent' };
   const DEMO_SCRIPT = [
     ['news','work','42 ta sarlavhani o\'qidi'], ['market','work','AAPL narxini oldi'],
     ['analyst','work','AAPL grafigini tahlil qilyapti'], ['analyst','work','AAPL sotib olishni taklif qildi', 1],
@@ -186,7 +186,8 @@
   const DEMO_IDLE = { supervisor:'jamoani kuzatmoqda', news:"keyingi o'qish 01:00 da", market:'AQSh bozori ochiq · keyingi narx 01:00',
     analyst:"signal yo'q · keyingi tahlil 01:00", security:"qo'riqlamoqda: hammasi joyida", risk:'limitlar nazoratda · 1 ta pozitsiya',
     execution:'buyurtma kutmoqda', performance:'kapital: 100,420 won',
-    earnings:'eng yaqin hisobot: NVDA, ~12 kun' };
+    earnings:'eng yaqin hisobot: NVDA, ~12 kun',
+    macro:"VIX 16 (xotirjam), S&P 500 o'sish trendida" };
   let demoI = 0; const demoSt = {}; const demoEv = [];
   function demoTick() {
     Object.keys(DEMO_NAMES).forEach(k => demoSt[k] = demoSt[k] || { state:'idle', text:DEMO_IDLE[k] });
