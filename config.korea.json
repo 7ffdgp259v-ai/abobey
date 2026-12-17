@@ -1,0 +1,12 @@
+{
+  "mode": "paper",
+  "market": "stocks",
+  "symbols": ["005930.KS", "000660.KS", "005380.KS", "035420.KS"],
+  "timeframe": "1d",
+  "currency": "KRW",
+  "starting_cash": 1500000,
+  "fee_pct": 0.25,
+  "slippage_pct": 0.1,
+  "db_path": "abobey_kr.db",
+  "risk": {"risk_per_trade_pct": 1.0, "max_position_pct": 30, "max_open_positions": 3, "min_price": 1000}
+}

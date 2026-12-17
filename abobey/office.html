@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Abobey HQ — agentlar ofisi</title>
+<meta name="claude:search" content="An animated isometric virtual office where the AI trading assistant's agents work at their desks. Each character shows its name and current status in Uzbek, papers fly between desks as trade proposals move through checks, and a side panel lists virtual capital, positions and an event feed. Resembles a pixel-art office simulation or a live team dashboard.">
+<style>
+  :root { --bg:#0d1424; --panel:#131c30; --line:#243152; --ink:#e8eefc; --muted:#8ea0c4;
+          --work:#3ddc97; --idle:#8a96ad; --alert:#ff5d6c; --accent:#5ab0ff; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--ink);
+               font-family: -apple-system, "SF Pro Text", "Segoe UI", Roboto, sans-serif; overflow:hidden; }
+  #wrap { display:flex; height:100%; }
+  #stage { flex:1; position:relative; }
+  canvas { display:block; width:100%; height:100%; }
+  #title { position:absolute; left:20px; top:16px; }
+  #title h1 { margin:0; font-size:22px; letter-spacing:.5px; }
+  #title p { margin:2px 0 0; color:var(--muted); font-size:13px; }
+  #badge { display:inline-block; margin-left:8px; padding:2px 8px; border-radius:10px; font-size:11px;
+           background:#3a2a10; color:#ffc062; vertical-align:middle; }
+  aside { width:320px; background:var(--panel); border-left:1px solid var(--line); padding:18px;
+          display:flex; flex-direction:column; gap:14px; overflow:hidden; }
+  .card { background:#0f1729; border:1px solid var(--line); border-radius:12px; padding:12px 14px; }
+  .k { color:var(--muted); font-size:12px; }
+  .big { font-size:22px; font-weight:650; margin-top:2px; }
+  .row { display:flex; justify-content:space-between; font-size:13px; margin-top:6px; }
+  .up { color:var(--work); } .down { color:var(--alert); }
+  #feed { flex:1; overflow:hidden; display:flex; flex-direction:column; }
+  #feed ul { list-style:none; margin:8px 0 0; padding:0; overflow:hidden; }
+  #feed li { font-size:12.5px; padding:7px 0; border-top:1px solid var(--line); line-height:1.35; }
+  #feed li b { font-weight:600; }
+  #feed time { color:var(--muted); font-size:11px; margin-right:6px; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
+  #foot { color:var(--muted); font-size:11px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="stage">
+    <canvas id="c"></canvas>
+    <div id="title"><h1>Abobey HQ <span id="badge">…</span></h1>
+      <p>Agentlar jamoasi jonli efirda · <span id="clock"></span></p></div>
+  </div>
+  <aside>
+    <div class="card">
+      <div class="k">Virtual kapital</div>
+      <div class="big" id="cap">—</div>
+      <div class="row"><span class="k">O'zgarish</span><span id="chg">—</span></div>
+      <div class="row"><span class="k">Rejim</span><span id="mode">—</span></div>
+      <div class="row"><span class="k">Yangiliklar tahlili</span><span id="nmode">—</span></div>
+    </div>
+    <div class="card">
+      <div class="k">Ochiq pozitsiyalar</div>
+      <div id="pos" style="font-size:13px;margin-top:6px">Yo'q</div>
+    </div>
+    <div class="card" id="feed">
+      <div class="k">Ofisdagi voqealar</div>
+      <ul id="events"></ul>
+    </div>
+    <div id="foot">Faqat virtual pul (paper trading). Sahifa faqat shu kompyuterda ochiladi.</div>
+  </aside>
+</div>
+<script>
+(() => {
+  const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+  const TW = 64, TH = 32, GW = 16, GH = 12;
+  let W = 0, H = 0, ox = 0, oy = 0, scale = 1;
+
+  const COLORS = { supervisor:'#f2b84b', news:'#5ab0ff', market:'#4fd1c5', analyst:'#a78bfa',
+                   security:'#ff8a5c', risk:'#f472b6', execution:'#3ddc97', performance:'#facc15' };
+  const HAIR = { supervisor:'#3b2a1a', news:'#1d1d1d', market:'#6b3e1f', analyst:'#2b2b2b',
+                 security:'#111', risk:'#7a4b24', execution:'#3a2414', performance:'#222' };
+  // Desk position (tile coords) for each agent. The agent sits just in front (+y) of it.
+  const DESKS = { news:[2.2,2.2], market:[5.2,2.2], security:[8.7,2.2], supervisor:[13.2,2.4],
+                  analyst:[2.2,6.4], execution:[5.2,6.4], risk:[8.7,6.4], performance:[13.2,6.8] };
+  const ZONES = [
+    { x:0.6, y:0.8, w:6.6, h:3.2, c:'#18324a', label:"Yangiliklar va bozor" },
+    { x:7.6, y:0.8, w:2.8, h:3.2, c:'#3a2630', label:"Xavfsizlik" },
+    { x:11.2,y:0.6, w:4.2, h:3.8, c:'#3a3420', label:"Bosh ofis" },
+    { x:0.6, y:5.0, w:9.8, h:3.2, c:'#22263f', label:"Tahlil va savdo zali" },
+    { x:11.2,y:5.2, w:4.2, h:3.4, c:'#2e2a18', label:"Hisobxona" },
+    { x:0.6, y:9.0, w:8.0, h:2.6, c:'#1d3326', label:"Dam olish burchagi" },
+  ];
+  const LOUNGE = [[1.6,10.2],[2.6,10.8],[4.2,10.1],[5.4,10.9],[6.8,10.3],[7.6,10.9],[3.4,9.7]];
+  const PIPE = { proposal:['analyst','security'], vetted:['security','risk'], order:['risk','execution'],
+                 closed:['execution','performance'], news:['news','risk'], cmd:['supervisor','analyst'] };
+
+  const agents = {};
+  let lastEventT = 0, particles = [], demo = false, lastState = null;
+
+  function iso(x, y, z) { return [(x - y) * TW / 2 + ox, (x + y) * TH / 2 - z + oy]; }
+  function shade(hex, f) {
+    const n = parseInt(hex.slice(1), 16);
+    const r = Math.min(255, Math.max(0, ((n >> 16) & 255) * f)), g = Math.min(255, Math.max(0, ((n >> 8) & 255) * f)),
+          b = Math.min(255, Math.max(0, (n & 255) * f));
+    return `rgb(${r|0},${g|0},${b|0})`;
+  }
+  function poly(pts, fill) { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); }
+  // Isometric box: x,y,w,d in tiles; z,h in pixels.
+  function box(x, y, z, w, d, h, col) {
+    const a = iso(x, y + d, z), b = iso(x + w, y + d, z), c = iso(x + w, y, z);
+    const at = iso(x, y + d, z + h), bt = iso(x + w, y + d, z + h), ct = iso(x + w, y, z + h), dt = iso(x, y, z + h);
+    poly([a, b, bt, at], shade(col, 0.78));       // front-left face
+    poly([b, c, ct, bt], shade(col, 0.62));       // front-right face
+    poly([dt, at, bt, ct], col);                  // top
+  }
+  function resize() {
+    const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    cv.width = r.width * dpr; cv.height = r.height * dpr; W = r.width; H = r.height;
+    const mapW = (GW + GH) * TW / 2, mapH = (GW + GH) * TH / 2 + 120;
+    scale = Math.min(W / (mapW + 40), (H - 40) / mapH, 1.6);
+    ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
+    ox = (W / scale) / 2 + (GH - GW) * TW / 4; oy = 110;
+  }
+  window.addEventListener('resize', resize);
+
+  function ensureAgent(a) {
+    if (agents[a.id]) return agents[a.id];
+    const [dx, dy] = DESKS[a.id];
+    return agents[a.id] = { id:a.id, name:a.name, x:dx + 0.5, y:dy + 1.0, tx:dx + 0.5, ty:dy + 1.0,
+                            state:'idle', text:'', wait:Math.random() * 6, phase:Math.random() * 6, flash:0 };
+  }
+  function seatOf(ag) { const [dx, dy] = DESKS[ag.id]; return [dx + 0.5, dy + 1.0]; }
+
+  function applyState(s) {
+    lastState = s;
+    s.agents.forEach(a => {
+      const ag = ensureAgent(a);
+      if (a.state !== ag.state || a.text !== ag.text) ag.flash = 1;
+      ag.name = a.name; ag.text = a.text; ag.state = a.state;
+      if (a.state !== 'idle') { const [sx, sy] = seatOf(ag); ag.tx = sx; ag.ty = sy; }
+    });
+    // new events -> paper flying between desks
+    (s.events || []).slice().reverse().forEach(e => {
+      if (e.t <= lastEventT) return;
+      lastEventT = e.t;
+      const t = e.text;
+      let route = null;
+      if (/taklif/.test(t)) route = PIPE.proposal; else if (/ruxsat/.test(t)) route = PIPE.vetted;
+      else if (/XARID|SOTDI|sotish/.test(t)) route = PIPE.order; else if (/jurnal/.test(t)) route = PIPE.closed;
+      else if (/XAVFLI/.test(t)) route = PIPE.news; else if (/buyruq/.test(t)) route = PIPE.cmd;
+      if (route) particles.push({ from:route[0], to:route[1], p:0, alert:e.state === 'alert' });
+    });
+    const k = s.kpi || {};
+    document.getElementById('cap').textContent = k.capital || '—';
+    const chg = document.getElementById('chg'); chg.textContent = k.change || '—';
+    chg.className = (k.change || '').startsWith('-') ? 'down' : 'up';
+    document.getElementById('mode').textContent = k.halted ? "TO'XTATILGAN" : (k.mode || '—');
+    document.getElementById('nmode').textContent = k.news_mode || '—';
+    const pos = document.getElementById('pos');
+    pos.replaceChildren();
+    if (!k.positions || !k.positions.length) pos.textContent = "Yo'q";
+    else k.positions.forEach(p => {
+      const d = document.createElement('div'); d.className = 'row';
+      const a = document.createElement('span'); a.textContent = p.symbol + ' · ' + p.value;
+      const b = document.createElement('span'); b.textContent = p.pnl; b.className = p.pnl.startsWith('-') ? 'down' : 'up';
+      d.append(a, b); pos.append(d);
+    });
+    const ul = document.getElementById('events'); ul.replaceChildren();
+    (s.events || []).slice(0, 14).forEach(e => {
+      const li = document.createElement('li');
+      const tm = document.createElement('time'); tm.textContent = new Date(e.t * 1000).toLocaleTimeString('uz-UZ', {hour:'2-digit', minute:'2-digit'});
+      const dot = document.createElement('span'); dot.className = 'dot';
+      dot.style.background = e.state === 'alert' ? 'var(--alert)' : 'var(--work)';
+      const b = document.createElement('b'); b.textContent = e.agent + ': ';
+      const tx = document.createElement('span'); tx.textContent = e.text;
+      li.append(tm, dot, b, tx); ul.append(li);
+    });
+  }
+
+  // ---------- demo (sahifa Abobey'siz ochilganda) ----------
+  const DEMO_NAMES = { supervisor:'Bosh agent', news:'Yangiliklar agenti', market:'Bozor agenti', analyst:'Tahlilchi',
+                       security:'Xavfsizlik', risk:'Risk menejeri', execution:'Ijrochi', performance:'Hisobchi' };
+  const DEMO_SCRIPT = [
+    ['news','work','42 ta sarlavhani o\'qidi'], ['market','work','AAPL narxini oldi'],
+    ['analyst','work','AAPL grafigini tahlil qilyapti'], ['analyst','work','AAPL sotib olishni taklif qildi', 1],
+    ['security','work','AAPL: ruxsat berdi', 1], ['risk','work','AAPL: ruxsat, 0.08 dona'],
+    ['execution','work','AAPL virtual XARID qildi', 1], ['news','alert','NVDA: XAVFLI xabar topdi!', 1],
+    ['risk','alert','NVDA rad etildi: yangiliklar xavfi', 1], ['supervisor','work','buyruq: «holat»', 1],
+    ['execution','work','MSFT virtual SOTDI', 1], ['performance','work','jurnalga yozdi: foyda', 1],
+  ];
+  const DEMO_IDLE = { supervisor:'jamoani kuzatmoqda', news:"keyingi o'qish 01:00 da", market:'AQSh bozori ochiq · keyingi narx 01:00',
+    analyst:"signal yo'q · keyingi tahlil 01:00", security:"qo'riqlamoqda: hammasi joyida", risk:'limitlar nazoratda · 1 ta pozitsiya',
+    execution:'buyurtma kutmoqda', performance:'kapital: 100,420 won' };
+  let demoI = 0; const demoSt = {}; const demoEv = [];
+  function demoTick() {
+    Object.keys(DEMO_NAMES).forEach(k => demoSt[k] = demoSt[k] || { state:'idle', text:DEMO_IDLE[k] });
+    const [id, st, text, ev] = DEMO_SCRIPT[demoI++ % DEMO_SCRIPT.length];
+    Object.keys(demoSt).forEach(k => { if (k !== id && Math.random() < 0.3) demoSt[k] = { state:'idle', text:DEMO_IDLE[k] }; });
+    demoSt[id] = { state:st, text };
+    if (ev) demoEv.unshift({ t:Date.now() / 1000, agent:DEMO_NAMES[id], text, state:st });
+    applyState({ agents:Object.keys(DEMO_NAMES).map(k => ({ id:k, name:DEMO_NAMES[k], ...demoSt[k] })),
+                 events:demoEv.slice(0, 20),
+                 kpi:{ capital:'100,420 won ($74.60)', change:'+0.42%', mode:'oddiy rejim', news_mode:'kalit so\'zlar',
+                       positions:[{ symbol:'AAPL', value:'24,800 won ($18.42)', pnl:'+1.3%' }] } });
+  }
+
+  function setBadge(live) {
+    const b = document.getElementById('badge');
+    b.textContent = live ? '● JONLI' : 'DEMO';
+    b.style.background = live ? 'rgba(61,220,151,.16)' : '';
+    b.style.color = live ? '#3ddc97' : '';
+  }
+
+  async function poll() {
+    try {
+      const r = await fetch('/state', { cache:'no-store' });
+      if (!r.ok) throw new Error(r.status);
+      const s = await r.json(); if (s.error) throw new Error(s.error);
+      demo = false; setBadge(true); applyState(s);
+    } catch (e) {
+      demo = true; setBadge(false); demoTick();
+    }
+  }
+
+  // ---------- drawing ----------
+  function drawFloor() {
+    for (let x = 0; x < GW; x++) for (let y = 0; y < GH; y++) {
+      const p = [iso(x, y, 0), iso(x + 1, y, 0), iso(x + 1, y + 1, 0), iso(x, y + 1, 0)];
+      poly(p, (x + y) % 2 ? '#1a2540' : '#1c2845');
+    }
+    ZONES.forEach(z => {
+      poly([iso(z.x, z.y, 0), iso(z.x + z.w, z.y, 0), iso(z.x + z.w, z.y + z.h, 0), iso(z.x, z.y + z.h, 0)], z.c);
+      const [lx, ly] = iso(z.x + 0.2, z.y + z.h - 0.2, 0);
+      ctx.fillStyle = 'rgba(232,238,252,.45)'; ctx.font = '600 11px -apple-system, sans-serif';
+      ctx.fillText(z.label.toUpperCase(), lx + 4, ly - 4);
+    });
+    // back walls
+    poly([iso(0, 0, 0), iso(GW, 0, 0), iso(GW, 0, 70), iso(0, 0, 70)], '#1f2d4f');
+    poly([iso(0, 0, 0), iso(0, GH, 0), iso(0, GH, 70), iso(0, 0, 70)], '#18233f');
+    // wall screen with capital
+    const s1 = iso(5.5, 0, 62), s2 = iso(10.5, 0, 62), s3 = iso(10.5, 0, 22), s4 = iso(5.5, 0, 22);
+    poly([s1, s2, s3, s4], '#081020');
+    const k = (lastState && lastState.kpi) || {};
+    ctx.save(); ctx.translate(s4[0] + 14, s4[1] - 14); ctx.transform(1, 0.5, 0, 1, 0, 0);
+    ctx.fillStyle = '#5ab0ff'; ctx.font = '600 11px -apple-system, sans-serif'; ctx.fillText('ABOBEY · VIRTUAL KAPITAL', 0, -16);
+    ctx.fillStyle = (k.change || '').startsWith('-') ? '#ff5d6c' : '#3ddc97'; ctx.font = '700 15px -apple-system, sans-serif';
+    ctx.fillText((k.capital || '').split(' (')[0] + '  ' + (k.change || ''), 0, 2); ctx.restore();
+    // windows on left wall
+    for (let i = 0; i < 3; i++) poly([iso(0, 2 + i * 3.4, 58), iso(0, 4 + i * 3.4, 58), iso(0, 4 + i * 3.4, 28), iso(0, 2 + i * 3.4, 28)], '#2a4a7a');
+  }
+
+  function drawDesk(id, t) {
+    const [dx, dy] = DESKS[id], ag = agents[id], working = ag && ag.state !== 'idle';
+    const out = [];
+    out.push({ d: dx + dy + 0.6, f: () => {
+      box(dx, dy, 0, 1.1, 0.6, 16, '#6b4f3a');
+      box(dx + 0.35, dy + 0.1, 16, 0.4, 0.08, 16, '#2b3346');           // monitor
+      const a = iso(dx + 0.37, dy + 0.18, 19), b = iso(dx + 0.73, dy + 0.18, 19), c = iso(dx + 0.73, dy + 0.18, 30), d = iso(dx + 0.37, dy + 0.18, 30);
+      const glow = !working ? '#1f2a3e' : (ag.state === 'alert' ? (Math.sin(t * 8) > 0 ? '#ff5d6c' : '#7a2430') : COLORS[id]);
+      poly([a, b, c, d], glow);
+      box(dx + 0.05, dy + 0.15, 16, 0.18, 0.2, 4, '#d9d2c3');            // papers
+    }});
+    return out;
+  }
+
+  function drawPerson(ag, t) {
+    const bob = ag.moving ? Math.abs(Math.sin(t * 10 + ag.phase)) * 3 : (ag.state !== 'idle' ? Math.sin(t * 12 + ag.phase) * 0.8 : 0);
+    const x = ag.x - 0.14, y = ag.y - 0.14, col = COLORS[ag.id];
+    if (ag.state === 'alert') {
+      const [cx, cy] = iso(ag.x, ag.y, 0), r = 22 + Math.sin(t * 6) * 4;
+      ctx.beginPath(); ctx.ellipse(cx, cy, r, r / 2, 0, 0, 7); ctx.strokeStyle = 'rgba(255,93,108,.8)'; ctx.lineWidth = 2; ctx.stroke();
+    }
+    const [sx, sy] = iso(ag.x, ag.y, 0);
+    ctx.beginPath(); ctx.ellipse(sx, sy, 12, 6, 0, 0, 7); ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.fill();
+    box(x + 0.04, y + 0.06, 0, 0.2, 0.16, 12, '#2b3346');                 // legs
+    box(x, y, 12 + bob * 0.3, 0.28, 0.24, 17, col);                       // body
+    box(x + 0.05, y + 0.04, 29 + bob * 0.3, 0.19, 0.17, 13, '#f1c9a5');   // head
+    box(x + 0.04, y + 0.03, 40 + bob * 0.3, 0.21, 0.19, 4, HAIR[ag.id]);  // hair
+    if (ag.id === 'supervisor') box(x + 0.1, y + 0.2, 20 + bob * 0.3, 0.06, 0.05, 9, '#c0392b'); // tie
+  }
+
+  function labelBox(ag) {
+    const [x, y] = iso(ag.x, ag.y, 62);
+    ctx.font = '600 12px -apple-system, sans-serif'; const w1 = ctx.measureText(ag.name).width;
+    ctx.font = '11px -apple-system, sans-serif';
+    let txt = ag.text || ''; if (txt.length > 42) txt = txt.slice(0, 41) + '…';
+    const w2 = ctx.measureText(txt).width, w = Math.max(w1 + 18, w2) + 16, h = 36;
+    return { ag, txt, ax: x, ay: y, w, h, x: x - w / 2, y: y - h };
+  }
+
+  // Yorliqlar bir-birining ustiga tushmasligi uchun: pastdagidan boshlab joylab, to'qnashganini yuqoriga suradi
+  const labelY = {};
+  function layoutLabels(list) {
+    const placed = [], gap = 4;
+    list.sort((a, b) => b.ay - a.ay);
+    list.forEach(L => {
+      let y = L.y, moved = true, guard = 0;
+      while (moved && guard++ < 40) {
+        moved = false;
+        for (const P of placed) {
+          if (L.x < P.x + P.w + gap && L.x + L.w + gap > P.x && y < P.y + P.h + gap && y + L.h + gap > P.y) {
+            y = P.y - L.h - gap; moved = true;
+          }
+        }
+      }
+      // silliq harakat: yorliq sakramasin
+      const id = L.ag.id, prev = labelY[id];
+      L.y = prev === undefined ? y : prev + (y - prev) * 0.2;
+      if (Math.abs(L.y - y) > 60) L.y = y;
+      labelY[id] = L.y;
+      placed.push({ x: L.x, y, w: L.w, h: L.h });
+    });
+    return list;
+  }
+
+  function drawLabel(L, t) {
+    const ag = L.ag, x = L.x, y = L.y, w = L.w, h = L.h;
+    const dotC = ag.state === 'alert' ? '#ff5d6c' : ag.state === 'idle' ? '#8a96ad' : '#3ddc97';
+    const col = ag.state === 'alert' ? '#ff5d6c' : COLORS[ag.id];
+    if (L.ay - (y + h) > 6) {  // yorliq surilgan bo'lsa: agentga ingichka chiziq
+      ctx.strokeStyle = col; ctx.globalAlpha = 0.5; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(L.ax, y + h); ctx.lineTo(L.ax, L.ay - 2); ctx.stroke(); ctx.globalAlpha = 1;
+    }
+    ctx.globalAlpha = 0.94;
+    ctx.fillStyle = ag.state === 'alert' ? '#3a1219' : '#0b1222';
+    ctx.beginPath(); ctx.roundRect(x, y, w, h, 8); ctx.fill();
+    ctx.strokeStyle = col; ctx.lineWidth = ag.flash > 0 ? 2 : 1; ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#e8eefc'; ctx.font = '600 12px -apple-system, sans-serif'; ctx.fillText(ag.name, x + 8, y + 14);
+    ctx.beginPath(); ctx.arc(x + w - 10, y + 10, 4, 0, 7); ctx.fillStyle = dotC; ctx.fill();
+    ctx.fillStyle = '#aab8d6'; ctx.font = '11px -apple-system, sans-serif'; ctx.fillText(L.txt, x + 8, y + 29);
+  }
+
+  function drawProps(t) {
+    const out = [];
+    out.push({ d: 1.6 + 10.0, f: () => { box(1.2, 9.6, 0, 0.5, 0.5, 30, '#3b4252'); box(1.3, 9.7, 30, 0.3, 0.3, 6, '#c0392b'); } }); // coffee machine
+    out.push({ d: 4.0 + 10.6, f: () => { box(3.2, 10.6, 0, 1.6, 0.6, 10, '#3d5a80'); box(3.2, 11.0, 10, 1.6, 0.2, 14, '#34506f'); } }); // sofa
+    out.push({ d: 8.0 + 9.4, f: () => { box(7.8, 9.3, 0, 0.35, 0.35, 12, '#7a5230'); box(7.72, 9.22, 12, 0.5, 0.5, 18, '#2f855a'); } }); // plant
+    out.push({ d: 6.0 + 10.0, f: () => { box(5.8, 9.8, 0, 0.7, 0.7, 12, '#5c4a3a'); } });                 // table
+    out.push({ d: 15.0 + 0.6, f: () => { box(14.6, 0.4, 0, 0.8, 0.3, 46, '#4a3b2a'); for (let i = 0; i < 3; i++) box(14.65, 0.45, 8 + i * 13, 0.7, 0.2, 7, ['#5ab0ff','#f2b84b','#a78bfa'][i]); } }); // bookshelf
+    // glass wall of boss office
+    out.push({ d: 11.2 + 4.4, f: () => { ctx.globalAlpha = 0.18; poly([iso(11.2, 4.4, 0), iso(15.4, 4.4, 0), iso(15.4, 4.4, 40), iso(11.2, 4.4, 40)], '#9fd3ff'); ctx.globalAlpha = 1; } });
+    return out;
+  }
+
+  function step(dt) {
+    Object.values(agents).forEach(ag => {
+      ag.flash = Math.max(0, ag.flash - dt * 1.5);
+      if (ag.state === 'idle') {
+        ag.wait -= dt;
+        if (ag.wait <= 0 && !ag.moving) {
+          const atSeat = Math.hypot(ag.x - seatOf(ag)[0], ag.y - seatOf(ag)[1]) < 0.1;
+          if (atSeat && Math.random() < 0.6) { const p = LOUNGE[Math.floor(Math.random() * LOUNGE.length)]; ag.tx = p[0] + Math.random() * 0.4; ag.ty = p[1]; }
+          else { [ag.tx, ag.ty] = seatOf(ag); }
+          ag.wait = 6 + Math.random() * 10;
+        }
+      }
+      const dx = ag.tx - ag.x, dy = ag.ty - ag.y, dist = Math.hypot(dx, dy), sp = (ag.state === 'idle' ? 1.2 : 2.6) * dt;
+      ag.moving = dist > 0.05;
+      if (ag.moving) { ag.x += dx / dist * Math.min(sp, dist); ag.y += dy / dist * Math.min(sp, dist); }
+    });
+    particles.forEach(p => p.p += dt * 0.7); particles = particles.filter(p => p.p < 1);
+  }
+
+  function drawParticles(t) {
+    particles.forEach(p => {
+      const a = agents[p.from], b = agents[p.to]; if (!a || !b) return;
+      const x = a.x + (b.x - a.x) * p.p, y = a.y + (b.y - a.y) * p.p, z = 40 + Math.sin(p.p * Math.PI) * 60;
+      const [sx, sy] = iso(x, y, z);
+      ctx.fillStyle = p.alert ? '#ff5d6c' : '#f5f7ff'; ctx.strokeStyle = '#0b1222';
+      ctx.beginPath(); ctx.roundRect(sx - 8, sy - 6, 16, 12, 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(sx - 8, sy - 6); ctx.lineTo(sx, sy + 1); ctx.lineTo(sx + 8, sy - 6); ctx.stroke();
+    });
+  }
+
+  let prev = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - prev) / 1000); prev = now; const t = now / 1000;
+    step(dt);
+    ctx.clearRect(0, 0, W / scale + 10, H / scale + 10);
+    drawFloor();
+    let items = [...drawProps(t)];
+    Object.keys(DESKS).forEach(id => items.push(...drawDesk(id, t)));
+    Object.values(agents).forEach(ag => items.push({ d: ag.x + ag.y, f: () => drawPerson(ag, t) }));
+    items.sort((a, b) => a.d - b.d).forEach(i => i.f());
+    drawParticles(t);
+    layoutLabels(Object.values(agents).map(labelBox)).sort((a, b) => a.ay - b.ay).forEach(L => drawLabel(L, t));
+    document.getElementById('clock').textContent = new Date().toLocaleTimeString('uz-UZ') + (demo ? ' · namuna' : '');
+    requestAnimationFrame(frame);
+  }
+
+  resize(); poll(); setInterval(poll, demo ? 2500 : 1500); requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

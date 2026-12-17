@@ -1,0 +1,5 @@
+# Hammasi ixtiyoriy. Abobey'ning asosiy qismi faqat standart Python bilan ishlaydi.
+# Yangiliklarni Claude bilan tahlil qilish uchun:
+anthropic
+# Testlar uchun:
+pytest>=7

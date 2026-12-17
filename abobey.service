@@ -1,0 +1,22 @@
+# Linux serverda (bulutda) Abobey'ni 24/7 ishlatish uchun systemd xizmati.
+# O'rnatish (server terminalida):
+#   sudo cp abobey.service /etc/systemd/system/abobey.service
+#   sudo nano /etc/systemd/system/abobey.service      # User va WorkingDirectory ni o'zingizga moslang
+#   sudo systemctl daemon-reload && sudo systemctl enable --now abobey
+#   journalctl -u abobey -f                            # loglarni ko'rish
+[Unit]
+Description=Abobey paper trading assistant
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/Abobey
+ExecStart=/usr/bin/python3 main.py paper --telegram --no-browser
+Restart=always
+RestartSec=30
+# .env (token) shu papkada turadi va main.py uni o'zi o'qiydi
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

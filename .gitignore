@@ -1,0 +1,11 @@
+# Maxfiy: hech qachon GitHub'ga chiqmaydi
+.env
+.env.*
+*.db
+*.db-journal
+config.json
+.venv/
+__pycache__/
+.pytest_cache/
+*.log
+.DS_Store
