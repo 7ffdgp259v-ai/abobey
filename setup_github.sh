@@ -1,6 +1,6 @@
 #!/bin/bash
 # Abobey papkasini GitHub'dagi repoga ulash (bir marta). Terminalda:  bash setup_github.sh
-# Shundan keyin GitHub'da PR'ni merge qilsangiz, Abobey 10 daqiqa ichida o'zi yangilanadi.
+# Shundan keyin GitHub'da PR'ni merge qilsangiz, Abobey 1 daqiqa ichida o'zi yangilanadi.
 # .env (token), config.json va baza fayllari tegilmaydi va GitHub'ga chiqmaydi.
 cd "$(dirname "$0")" || exit 1
 REPO="${1:-7ffdgp259v-ai/abobey}"

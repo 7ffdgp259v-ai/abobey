@@ -139,7 +139,7 @@ def cmd_paper(cfg: Config, args) -> None:
                 next_update = now + updater.UPDATE_EVERY
                 if updater.update_available():
                     sup.save_state()
-                    out("GitHub'da yangilanish topildi. Abobey yangilanib, 1 daqiqada qayta ishga tushadi.")
+                    out("GitHub'da yangilanish topildi. Abobey yangilanib, bir necha soniyada qayta ishga tushadi.")
                     sys.exit(updater.UPDATE_EXIT_CODE)
             local = datetime.now(tz)
             if local.hour == cfg.morning_report_hour and local.strftime("%Y-%m-%d") != last_report_day:
@@ -147,6 +147,16 @@ def cmd_paper(cfg: Config, args) -> None:
                 out("Ertalabki hisobot\n" + status_text(sup) + "\n\n" + advice_text(sup))
             if bot:
                 for _, text in bot.poll(wait=20):
+                    if updater.is_update_command(text):
+                        if not updater.enabled():
+                            bot.send("Bu papka hali GitHub'ga ulanmagan. MacBook'da bir marta: bash setup_github.sh")
+                        elif updater.update_available():
+                            sup.save_state()
+                            bot.send("Yangilanish topildi. Abobey yangilanib, bir necha soniyada qayta ishga tushadi.")
+                            sys.exit(updater.UPDATE_EXIT_CODE)
+                        else:
+                            bot.send(f"Yangilanish yo'q. Hozirgi versiya: {updater.current_version()}")
+                        continue
                     bot.send(handle_command(sup, text, int(time.time() * 1000)))
                     sup.save_state()
             else:

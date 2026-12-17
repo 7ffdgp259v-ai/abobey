@@ -119,3 +119,9 @@ def test_office_idle_texts_informative():
     assert st["live"] is True
     texts = {a["id"]: a["text"] for a in st["agents"]}
     assert "keyingi" in texts["news"] and "dam olyapti" not in " ".join(texts.values())
+
+
+def test_update_command_words():
+    from abobey.updater import is_update_command
+    assert is_update_command("Yangilan") and is_update_command("/update")
+    assert not is_update_command("holat")

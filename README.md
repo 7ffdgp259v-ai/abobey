@@ -35,7 +35,8 @@ python -m pytest -q tests                             # 31 ta test
 ## GitHub orqali yangilanish
 1. Bir marta: `bash setup_github.sh` (papkani GitHub'dagi `abobey` repoga ulaydi; token va bazaga tegmaydi).
 2. Keyin yangi o'zgarishlar PR bo'lib keladi. GitHub'da **Merge** bosing.
-3. Abobey ishlab turgan bo'lsa, 10 daqiqa ichida o'zi yangilanadi va Telegram'ga xabar yozadi.
+3. Abobey ishlab turgan bo'lsa, 1 daqiqa ichida o'zi yangilanadi va Telegram'ga xabar yozadi.
+   Darhol kerak bo'lsa, Telegram'da `yangilan` deb yozing.
    `bash start.sh` har safar ham eng so'nggi versiyani oladi. O'chirish: `ABOBEY_AUTO_UPDATE=0`.
 
 ## Abobey HQ: agentlar ofisi (jonli animatsiya)
