@@ -60,9 +60,29 @@ class SecurityAgent(Agent):
         super().__init__(bus)
         self.cfg, self.allowed = cfg, allowed
         self.controls = controls or Controls()
+        self.gates: list = []
         bus.subscribe("proposal", self.on_proposal)
 
-    def check(self, d: dict) -> str | None:
+    def check(self, d: dict, ts: int = 0) -> str | None:
+        problem = self._base_check(d)
+        if problem:
+            return problem
+        for _aid, label, gate in self.gates:   # qo'shimcha agentlar (hisobot kalendari, makro, tanqidchi)
+            why = gate(d, ts)
+            if why:
+                return f"{label}: {why}"
+        return None
+
+    def blocker(self, d: dict, ts: int = 0) -> str:
+        """Qaysi agent rad etganini qaytaradi (ofisda to'g'ri agentni ko'rsatish uchun)."""
+        if self._base_check(d):
+            return self.name
+        for aid, _label, gate in self.gates:
+            if gate(d, ts):
+                return aid
+        return self.name
+
+    def _base_check(self, d: dict) -> str | None:
         if self.cfg.mode != "paper":
             return "faqat paper rejim ruxsat etilgan"
         if d["side"] == "buy" and not self.controls.allows_buy():
@@ -78,9 +98,9 @@ class SecurityAgent(Agent):
         return None
 
     def on_proposal(self, m: Message) -> None:
-        problem = self.check(m.data)
+        problem = self.check(m.data, m.ts)
         if problem:
-            self.say("rejected", m.ts, symbol=m.data["symbol"], by=self.name, reason=problem)
+            self.say("rejected", m.ts, symbol=m.data["symbol"], by=self.blocker(m.data, m.ts), reason=problem)
         else:
             self.say("proposal.vetted", m.ts, **m.data)
 
@@ -198,6 +218,57 @@ class ExecutionAgent(Agent):
             self._close(sym, self.broker.last_prices.get(sym, self.broker.positions[sym].entry), ts, reason)
 
 
+class EarningsAgent(Agent):
+    """Hisobot kalendari agenti: kompaniya hisobotidan oldin yangi xarid qilmaydi va (sozlansa) pozitsiyadan chiqadi."""
+
+    name, role = "earnings", "Moliyaviy hisobot kalendari: hisobot oldidan ehtiyot"
+
+    def __init__(self, bus: Bus, cfg: Config, broker: PaperBroker, controls: Controls | None = None):
+        super().__init__(bus)
+        self.cfg, self.broker = cfg, broker
+        self.controls = controls or Controls()
+        self.known: dict[str, list[int]] = {}     # tarixdagi (taxminiy) hisobot kunlari
+        self.next_live: dict[str, int] = {}       # Yahoo kalendaridan keyingi sana
+        bus.subscribe("bar", self.on_bar)
+
+    def next_date(self, sym: str, now_ms: int) -> int | None:
+        from .events import next_from_history
+        live = self.next_live.get(sym)
+        if live and live > now_ms - DAY_MS_:
+            return live
+        future = [d for d in self.known.get(sym, []) if d > now_ms]
+        return future[0] if future else next_from_history(self.known.get(sym, []), now_ms)
+
+    def days_to(self, sym: str, now_ms: int) -> float | None:
+        d = self.next_date(sym, now_ms)
+        return None if d is None else (d - now_ms) / DAY_MS_
+
+    def gate(self, d: dict, ts: int) -> str | None:
+        n = self.cfg.strategy.earnings_block_days
+        left = self.days_to(d["symbol"], ts) if n > 0 else None
+        if left is not None and 0 < left <= n:
+            return f"{d['symbol']} hisobotiga ~{left:.0f} kun qoldi, hisobotdan keyin kiramiz"
+        return None
+
+    def on_bar(self, m: Message) -> None:
+        sym, hist = m.data["symbol"], m.data["history"]
+        if sym not in self.known and len(hist) > 120:
+            from .events import estimate_earnings
+            self.known[sym] = estimate_earnings(hist)
+        left = self.days_to(sym, m.ts)
+        if left is not None:
+            self.say("earnings.check", m.ts, symbol=sym, days=left, held=sym in self.broker.positions)
+        n = self.cfg.strategy.earnings_exit_days
+        if n > 0 and sym in self.broker.positions and self.controls.allows_strategy_exit():
+            left = self.days_to(sym, m.ts)
+            if left is not None and 0 < left <= n:
+                self.say("order", m.ts, symbol=sym, side="sell", price=hist[-1].close,
+                         reason=f"hisobotdan oldin chiqish (~{left:.0f} kun qoldi)")
+
+
+DAY_MS_ = 86_400_000
+
+
 class PerformanceAgent(Agent):
     name, role = "performance", "Savdo jurnali va o'z-o'zini tahlil (riskni moslash)"
 
@@ -268,7 +339,10 @@ class Supervisor(Agent):
         self.risk = RiskAgent(self.bus, cfg, self.broker, self.controls)
         self.performance = PerformanceAgent(self.bus, self.journal)
         self.news = NewsAgent(self.bus, cfg, use_ai=news_ai)
-        self.agents: list[Agent] = [self.news, self.analyst, self.security, self.risk, self.execution, self.performance]
+        self.earnings = EarningsAgent(self.bus, cfg, self.broker, self.controls)
+        self.security.gates.append(("earnings", "Hisobot agenti", self.earnings.gate))
+        self.agents: list[Agent] = [self.news, self.analyst, self.security, self.risk, self.execution, self.performance,
+                                    self.earnings]
         self.halted = False
         self.pending: Command | None = None   # tasdiq kutayotgan buyruq
         self.config_path: str | None = None
@@ -489,6 +563,9 @@ def _symbol_text(sup: "Supervisor", sym: str) -> str:
     news = sup.risk.news_state.get(sym)
     if news and news.get("block"):
         lines.append("Yangiliklar: XAVF — " + news["reason"])
+    left = sup.earnings.days_to(sym, int(datetime.now(timezone.utc).timestamp() * 1000))
+    if left is not None:
+        lines.append(f"Keyingi moliyaviy hisobot: ~{left:.0f} kundan keyin" + (" (narx keskin o'zgarishi mumkin)" if left <= 7 else ""))
     if sym not in sup.cfg.symbols:
         lines.append(f"Kuzatuv ro'yxatida yo'q. Qo'shish: \"{sym} qo'sh\"")
     lines.append("(Moliyaviy maslahat emas, virtual savdo uchun tahlil.)")
@@ -621,8 +698,10 @@ def status_text(sup: "Supervisor") -> str:
         lines.append("Pozitsiyalar:")
         for s, p in sup.broker.positions.items():
             px = sup.broker.last_prices.get(s, p.entry)
+            left = sup.earnings.days_to(s, int(datetime.now(timezone.utc).timestamp() * 1000))
+            ewarn = f" ⚠️ hisobotga ~{left:.0f} kun" if left is not None and left <= 7 else ""
             lines.append(f"• {s}: {p.qty:.4g} dona ({m(p.qty * px)}), kirish {p.entry:.2f}, hozir {px:.2f} "
-                         f"({(px / p.entry - 1) * 100:+.1f}%), stop {p.stop:.2f}, maqsad {_tgt(p.target)}")
+                         f"({(px / p.entry - 1) * 100:+.1f}%), stop {p.stop:.2f}, maqsad {_tgt(p.target)}{ewarn}")
     else:
         lines.append("Ochiq pozitsiya yo'q.")
     return "\n".join(lines)
@@ -666,6 +745,9 @@ def advice_text(sup: "Supervisor") -> str:
 
 def backtest(cfg: Config, data: dict[str, list[Candle]], journal: Journal | None = None) -> Supervisor:
     sup = Supervisor(cfg, journal)
+    from .events import estimate_earnings
+    for sym, cs in data.items():  # hisobot sanalari oldindan ma'lum bo'ladi (kalendar), shuning uchun butun tarixdan
+        sup.earnings.known[sym] = estimate_earnings(cs)
     warm = sup.analyst.strategy.warmup
     # sanalar bo'yicha birlashtirish (turli birjalarda dam olish kunlari farq qiladi)
     by_ts: dict[int, dict[str, int]] = {}

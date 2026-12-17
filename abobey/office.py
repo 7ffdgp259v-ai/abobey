@@ -23,6 +23,7 @@ AGENTS = {
     "risk": "Risk menejeri",
     "execution": "Ijrochi",
     "performance": "Hisobchi",
+    "earnings": "Hisobot agenti",
 }
 IDLE_AFTER = 90  # soniya: shundan keyin agent "dam olyapti"
 
@@ -73,6 +74,12 @@ class OfficeTracker:
             pnl = d.get("pnl", 0)
             self.set("execution", f"{sym} virtual SOTDI", "work", event=True)
             self.set("performance", f"jurnalga yozdi: {'foyda' if pnl > 0 else 'zarar'}", "work", event=True)
+        elif topic == "earnings.check":
+            days = d.get("days", 99)
+            if d.get("held") and days <= 3:
+                self.set("earnings", f"{sym}: hisobotga {days:.0f} kun! Ehtiyot", "alert")
+            else:
+                self.set("earnings", f"{sym}: hisobotga ~{days:.0f} kun")
         elif topic == "risk.adjust":
             self.set("performance", d.get("note", "riskni moslashtirdi")[:90], "work", event=True)
         elif topic == "halt":
@@ -121,7 +128,17 @@ def idle_texts(sup) -> dict:
         "risk": f"limitlar nazoratda · {n_pos} ta pozitsiya",
         "execution": "savdo yo'q (faqat kuzatish)" if mode in ("watch_only", "paused") else "buyurtma kutmoqda",
         "performance": f"kapital: {cfg.money(sup.broker.equity()).split(' (')[0]}",
+        "earnings": _earnings_idle(sup),
     }
+
+
+def _earnings_idle(sup) -> str:
+    now = int(time.time() * 1000)
+    soon = sorted((d, s) for s in sup.cfg.symbols if (d := sup.earnings.days_to(s, now)) is not None)
+    if not soon:
+        return "hisobot kalendarini kuzatmoqda"
+    d, s = soon[0]
+    return f"eng yaqin hisobot: {s}, ~{d:.0f} kun"
 
 
 def build_state(sup) -> dict:

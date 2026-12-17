@@ -84,6 +84,7 @@ def _market_cycle(sup: Supervisor, src, last_ts: dict[str, int]) -> list[str]:
             last_ts[sym] = candles[-1].ts
             sup.on_bar(sym, candles)
     after = set(sup.broker.positions)
+    events += _earnings_notes(sup)
     events += [f"Virtual XARID: {s}" for s in after - before]
     events += [f"Virtual SOTUV: {s}" for s in before - after]
     if sup.halted:
@@ -91,6 +92,28 @@ def _market_cycle(sup: Supervisor, src, last_ts: dict[str, int]) -> list[str]:
     sup.record_equity(int(time.time() * 1000))
     sup.journal.commit()
     return events
+
+
+def _earnings_notes(sup: Supervisor) -> list[str]:
+    """Hisobot agenti: kalendarni kuniga bir marta yangilaydi va ochiq pozitsiya hisobotga yaqinlashsa ogohlantiradi."""
+    from abobey.events import fetch_yahoo_next
+    now = time.time()
+    if now - getattr(sup, "_earn_refresh", 0) > 86_400:
+        sup._earn_refresh = now
+        for sym in sup.cfg.symbols:
+            nxt = fetch_yahoo_next(sym)
+            if nxt:
+                sup.earnings.next_live[sym] = nxt
+    notes, today = [], time.strftime("%Y-%m-%d")
+    warned = getattr(sup, "_earn_warned", set())
+    for sym in sup.broker.positions:
+        left = sup.earnings.days_to(sym, int(now * 1000))
+        if left is not None and left <= 3 and (sym, today) not in warned:
+            warned.add((sym, today))
+            notes.append(f"Hisobot agenti: {sym} moliyaviy hisobotiga ~{left:.0f} kun qoldi. "
+                         "Narx keskin o'zgarishi mumkin, pozitsiya stop-loss bilan himoyada.")
+    sup._earn_warned = warned
+    return notes
 
 
 def cmd_paper(cfg: Config, args) -> None:

@@ -32,6 +32,8 @@ class StrategyConfig:
     atr_stop_mult: float = 3.0           # stop-loss = kirish - 3*ATR
     reward_risk: float = 3.0             # take-profit = 3R (0 = maqsad yo'q, foydani trailing stop himoya qiladi)
     entry_mode: str = "cross"            # "cross": faqat EMA kesishgan kuni; "trend": trend davomida pullback'dan keyin ham
+    earnings_block_days: int = 0         # >0: hisobotgacha shuncha kun qolganda yangi xarid yo'q (Hisobot agenti)
+    earnings_exit_days: int = 0          # >0: hisobotgacha shuncha kun qolganda ochiq pozitsiyadan chiqish
     trail_atr_mult: float = 0.0          # >0: trailing stop = eng yuqori yopilish - N*ATR (faqat yuqoriga suriladi)
 
 
