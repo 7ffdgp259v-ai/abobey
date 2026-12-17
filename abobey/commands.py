@@ -40,7 +40,9 @@ class Controls:
 
 @dataclass
 class Command:
-    action: str                   # set_mode | close_all | status | advice | risk | capital | confirm | refuse | help | unknown
+    action: str                   # set_mode | close_all | close_one | status | advice | risk | capital | confirm | refuse
+                                  # | help | symbol | price | news | trades | report | watchlist | watch_add | watch_remove
+                                  # | strategy | top | universe | manual_buy | unknown
     value: object = None
     note: str = ""
 
@@ -48,6 +50,43 @@ class Command:
 def _norm(text: str) -> str:
     t = text.lower().replace("‘", "'").replace("’", "'").replace("`", "'").replace("ʻ", "'")
     return re.sub(r"\s+", " ", t).strip()
+
+
+def find_symbol(text: str) -> str | None:
+    """Matndan ruxsat etilgan aksiyani topadi: tiker (AAPL, aapl, 005930) yoki kompaniya nomi (apple, samsung).
+    1-2 harfli tikerlar (V, MA, KO) faqat katta harf bilan yozilganda olinadi, oddiy so'zlar bilan adashmasligi uchun."""
+    from .universe import ALLOWED, NEWS_ALIASES
+    for raw in re.findall(r"[A-Za-z0-9][A-Za-z0-9.\-]*", text):
+        tok = raw.upper().rstrip(".")
+        cands = [tok, tok + ".KS"] if tok.isdigit() else [tok]
+        for c in cands:
+            if c in ALLOWED and (len(c) > 2 or raw.isupper()):
+                return c
+    low = _norm(text)
+    for sym, names in NEWS_ALIASES.items():
+        if sym in ("SPY", "QQQ"):
+            continue
+        if any(re.search(r"(?<![a-z])" + re.escape(n) + r"(?![a-z])", low) for n in names):
+            return sym
+    for sym, name in ALLOWED.items():
+        if re.search(r"(?<![a-z])" + re.escape(name.lower().split(" (")[0]) + r"(?![a-z])", low):
+            return sym
+    return None
+
+
+# Bir so'zli buyruqlar: xato yozilganda ham taxmin qilish uchun (masalan "holt" -> "holat")
+KEYWORDS = {
+    "holat": "status", "status": "status", "balans": "status", "portfel": "status",
+    "maslahat": "advice", "tahlil": "advice", "analiz": "advice",
+    "yangiliklar": "news", "xabarlar": "news", "news": "news",
+    "tarix": "trades", "savdolar": "trades", "history": "trades",
+    "hisobot": "report", "natija": "report", "natijalar": "report", "report": "report",
+    "ro'yxat": "watchlist", "kuzatuv": "watchlist", "watchlist": "watchlist",
+    "strategiya": "strategy", "strategy": "strategy", "qoidalar": "strategy",
+    "imkoniyat": "top", "imkoniyatlar": "top", "top": "top", "reyting": "top",
+    "kompaniyalar": "universe", "aksiyalar": "universe",
+    "yordam": "help", "help": "help", "buyruqlar": "help",
+}
 
 
 def parse(text: str) -> Command:
@@ -78,34 +117,82 @@ def parse(text: str) -> Command:
             return Command("capital", v * mult)
     if t in ("ha", "xa", "yes", "tasdiq", "tasdiqlayman", "ok", "ha tasdiqlayman"):
         return Command("confirm")
+    # Kuzatuv ro'yxati: qo'shish / olib tashlash
+    sym = find_symbol(text)
+    if has("qo'sh", "qosh", "add") and (sym or has("ro'yxat", "kuzatuv")):
+        return Command("watch_add", sym, note=text)
+    if has("olib tashla", "o'chir", "ochir", "remove", "chiqar") and (sym or has("ro'yxat", "kuzatuv")):
+        return Command("watch_remove", sym, note=text)
+    if sym:
+        if has("sotib ol", "xarid", "buy", "ol ") or t.endswith(" ol"):
+            return Command("manual_buy", sym)
+        if has("sot", "sell", "yop", "close"):
+            return Command("close_one", sym)
+        if has("narx", "price", "qancha", "necha"):
+            return Command("price", sym)
+        if has("yangilik", "news", "xabar"):
+            return Command("news", sym)
+        return Command("symbol", sym)
     if has("hammasini sot", "hamma pozitsiyani yop", "hammasini yop", "close all", "sell all", "sell everything"):
         return Command("close_all")
     if has("faqat sot", "faqat sell", "only sell", "sell only", "faqat sotish", "sotishni") or t in ("sell", "sot"):
         return Command("set_mode", "sell_only")
+    if has("ro'yxat", "royxat", "kuzatuv", "watchlist"):
+        return Command("watchlist")
     if has("kuzat", "watch", "faqat narx", "monitor"):
         return Command("set_mode", "watch_only")
     if has("to'xtat", "toxtat", "pauza", "pause", "stop"):
         return Command("set_mode", "paused")
     if has("davom", "resume", "savdo qil", "buy", "sotib ol", "xarid", "normal", "trade"):
         return Command("set_mode", "normal")
-    if has("maslahat", "tahlil", "analiz", "advice", "analy", "hisobot", "report", "nima qilay"):
+    if has("yangilik", "xabarlar", "news"):
+        return Command("news")
+    if has("tarix", "savdolar", "history", "oxirgi savdo"):
+        return Command("trades")
+    if has("hisobot", "report", "natija", "foyda", "zarar", "statistik"):
+        return Command("report")
+    if has("strategiya", "strategy", "qoida", "qanday ishlaysan"):
+        return Command("strategy")
+    if has("imkoniyat", "eng yaxshi", "top", "reyting", "qaysi aksiya", "nimani ol"):
+        return Command("top")
+    if has("kompaniyalar", "ruxsat etilgan", "qaysi kompaniya", "universe"):
+        return Command("universe")
+    if has("maslahat", "tahlil", "analiz", "advice", "analy", "nima qilay"):
         return Command("advice")
     if has("holat", "status", "balans", "kapital", "portfel", "qancha"):
         return Command("status")
     if has("yordam", "help", "buyruq", "/start"):
         return Command("help")
+    # Xato yozilgan bir so'zli buyruqni taxmin qilish
+    import difflib
+    for tok in t.split():
+        m = difflib.get_close_matches(tok, list(KEYWORDS), n=1, cutoff=0.75)
+        if m:
+            return Command(KEYWORDS[m[0]], note=f"\"{tok}\" ni \"{m[0]}\" deb tushundim")
     return Command("unknown")
 
 
 HELP = (
-    "Men Abobey. Buyruqlar:\n"
+    "Men Abobey. Buyruqlar (erkin yozsangiz ham tushunaman):\n"
+    "Ma'lumot:\n"
+    "• holat — kapital va pozitsiyalar\n"
+    "• AAPL (yoki apple, samsung) — bitta aksiya tahlili\n"
+    "• narx NVDA — oxirgi narx va o'zgarish\n"
+    "• imkoniyatlar — ro'yxatdagi eng kuchli aksiyalar reytingi\n"
+    "• yangiliklar / yangiliklar AAPL — muhim xabarlar\n"
+    "• hisobot — foyda/zarar statistikasi\n"
+    "• tarix — oxirgi savdolar\n"
+    "• strategiya — qanday savdo qilaman va limitlar\n"
+    "• ro'yxat — kuzatuv ro'yxati;  AMZN qo'sh / AMZN olib tashla\n"
+    "• kompaniyalar — ruxsat etilgan yirik kompaniyalar\n"
+    "Boshqaruv:\n"
     "• faqat sot — yangi xarid yo'q\n"
     "• faqat kuzat — hech qanday savdo yo'q\n"
     "• savdo qil — oddiy rejim\n"
     "• to'xtat — pauza\n"
     "• hammasini sot — barcha pozitsiyalarni yopish\n"
     "• riskni kamaytir 0.5 — riskni yarmiga tushirish\n"
-    "• holat — kapital va pozitsiyalar\n"
+    "• AAPL sot — bitta pozitsiyani yopish\n"
     "• kapital 200000 — virtual kapitalni o'zgartirish (wonda)\n"
     "• maslahat — aksiyalar bo'yicha tahlil\n"
     "• yangilan — GitHub'dagi eng so'nggi versiyaga darhol yangilanish\n"

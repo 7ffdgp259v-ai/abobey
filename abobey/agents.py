@@ -173,6 +173,12 @@ class ExecutionAgent(Agent):
         except ValueError as e:
             self.say("rejected", m.ts, symbol=d["symbol"], by=self.name, reason=str(e))
 
+    def close_one(self, sym: str, ts: int, reason: str) -> bool:
+        if sym not in self.broker.positions:
+            return False
+        self._close(sym, self.broker.last_prices.get(sym, self.broker.positions[sym].entry), ts, reason)
+        return True
+
     def close_all(self, ts: int, reason: str) -> None:
         for sym in list(self.broker.positions):
             self._close(sym, self.broker.last_prices.get(sym, self.broker.positions[sym].entry), ts, reason)
@@ -241,6 +247,7 @@ class Supervisor(Agent):
         # tartib muhim: avval ijro agenti stop-loss'ni tekshiradi, keyin tahlilchi yangi signal beradi
         self.controls = Controls()
         self.history: dict[str, list[Candle]] = {}
+        self.data_source = None  # main.py beradi: ro'yxatda yo'q aksiya so'ralganda narx yuklash uchun
         self.execution = ExecutionAgent(self.bus, self.broker)
         self.analyst = AnalystAgent(self.bus, cfg, self.broker, self.controls)
         self.security = SecurityAgent(self.bus, cfg, controls=self.controls)
@@ -264,6 +271,7 @@ class Supervisor(Agent):
             "last_prices": self.broker.last_prices,
             "mode": self.controls.mode, "risk_scale": self.controls.risk_scale, "perf_mult": self.risk.perf_mult,
             "peak_equity": st.peak_equity, "halted": self.halted, "halt_reason": st.halt_reason,
+            "symbols": list(self.cfg.symbols),
         }))
 
     def load_state(self) -> bool:
@@ -282,6 +290,8 @@ class Supervisor(Agent):
         st = self.risk.rm.state
         st.peak_equity, st.halt_reason = d["peak_equity"], d.get("halt_reason", "")
         st.halted = self.halted = d.get("halted", False)
+        if d.get("symbols"):
+            self.cfg.symbols = list(d["symbols"])
         return True
 
     def reset_capital(self, krw: float, ts: int = 0) -> None:
@@ -372,15 +382,211 @@ def handle_command(sup: "Supervisor", text: str, ts: int = 0) -> str:
         sup.controls.risk_scale = cmd.value
         pct = sup.cfg.risk.risk_per_trade_pct * cmd.value
         return f"Risk o'rnatildi: bitta savdoda kapitalning {pct:.2f}% (chegara {sup.cfg.risk.risk_per_trade_pct}%)."
+    prefix = f"({cmd.note})\n" if cmd.note and cmd.action not in ("refuse", "watch_add", "watch_remove") else ""
+    extra = _extra_command(sup, cmd, ts)
+    if extra is not None:
+        return prefix + extra
     if cmd.action == "status":
-        return status_text(sup)
+        return prefix + status_text(sup)
     if cmd.action == "advice":
-        return advice_text(sup)
+        return prefix + advice_text(sup)
     if cmd.action == "refuse":
         return "Bajarilmaydi. " + cmd.note
     if cmd.action == "help":
-        return HELP
+        return prefix + HELP
     return "Tushunmadim. \"yordam\" deb yozing, buyruqlar ro'yxatini ko'rsataman."
+
+
+MAX_WATCHLIST = 15
+
+
+def _history(sup: "Supervisor", sym: str) -> list[Candle]:
+    """Aksiya tarixi: avval xotiradan, bo'lmasa (ro'yxatda yo'q aksiya) internetdan yuklaydi."""
+    h = sup.history.get(sym)
+    if h:
+        return h
+    if sup.data_source is not None:
+        try:
+            h = sup.data_source.candles(sym, "1d", limit=300)
+            if h:
+                sup.history[sym] = h
+                return h
+        except Exception:
+            pass
+    return []
+
+
+def _pct(a: float, b: float) -> str:
+    return f"{(a / b - 1) * 100:+.1f}%" if b else "—"
+
+
+def _metrics(sup: "Supervisor", sym: str) -> dict | None:
+    from .indicators import atr, ema, rsi
+    c = sup.cfg.strategy
+    h = _history(sup, sym)
+    if len(h) < c.slow_ema + 2:
+        return None
+    closes = [x.close for x in h]
+    f, sl = ema(closes, c.fast_ema), ema(closes, c.slow_ema)
+    px = closes[-1]
+    m = {
+        "px": px, "prev": closes[-2], "fast": f[-1], "slow": sl[-1],
+        "rsi": rsi(closes, c.rsi_period)[-1],
+        "atr": atr([x.high for x in h], [x.low for x in h], closes, c.atr_period)[-1],
+        "m1": closes[-22] if len(closes) > 22 else closes[0],
+        "m3": closes[-64] if len(closes) > 64 else closes[0],
+        "y1": closes[-253] if len(closes) > 253 else closes[0],
+        "hi": max(closes[-252:]),
+    }
+    # reyting: trend (EMA farqi), 3 oylik momentum, yuqori nuqtaga yaqinlik; RSI juda baland bo'lsa jarima
+    trend = (m["fast"] / m["slow"] - 1) * 100
+    mom = (px / m["m3"] - 1) * 100
+    near_hi = (px / m["hi"] - 1) * 100
+    m["score"] = trend * 2 + mom + near_hi - max(0.0, m["rsi"] - 72) * 1.5
+    m["trend_up"] = m["fast"] > m["slow"]
+    return m
+
+
+def _symbol_text(sup: "Supervisor", sym: str) -> str:
+    from .universe import ALLOWED
+    c = sup.cfg.strategy
+    m = _metrics(sup, sym)
+    name = ALLOWED.get(sym, sym)
+    if not m:
+        return f"{sym} ({name}): ma'lumot yuklab bo'lmadi yoki hali yetarli emas."
+    lines = [f"{sym} — {name}",
+             f"Narx: {m['px']:.2f} (kun {_pct(m['px'], m['prev'])}, oy {_pct(m['px'], m['m1'])}, "
+             f"3 oy {_pct(m['px'], m['m3'])}, yil {_pct(m['px'], m['y1'])})",
+             f"Yillik eng yuqori narxdan: {_pct(m['px'], m['hi'])}",
+             f"Trend: {'o' + chr(39) + 'sish' if m['trend_up'] else 'pasayish'} (EMA{c.fast_ema} {m['fast']:.2f} / EMA{c.slow_ema} {m['slow']:.2f}), RSI {m['rsi']:.0f}"]
+    if sym in sup.broker.positions:
+        p = sup.broker.positions[sym]
+        lines.append(f"Pozitsiyada: kirish {p.entry:.2f}, natija {_pct(m['px'], p.entry)}, stop {p.stop:.2f}, maqsad {p.target:.2f}")
+    elif m["trend_up"] and m["rsi"] > c.rsi_max_entry:
+        lines.append("Ko'rinish: trend kuchli, lekin narx qizib ketgan (RSI yuqori) — tushishini kutish ma'qul.")
+    elif m["trend_up"]:
+        lines.append(f"Ko'rinish: trend ijobiy. Kirsa, stop taxminan {m['px'] - c.atr_stop_mult * m['atr']:.2f} bo'lardi.")
+    else:
+        lines.append("Ko'rinish: trend salbiy — Abobey bu yerda xarid qilmaydi.")
+    news = sup.risk.news_state.get(sym)
+    if news and news.get("block"):
+        lines.append("Yangiliklar: XAVF — " + news["reason"])
+    if sym not in sup.cfg.symbols:
+        lines.append(f"Kuzatuv ro'yxatida yo'q. Qo'shish: \"{sym} qo'sh\"")
+    lines.append("(Moliyaviy maslahat emas, virtual savdo uchun tahlil.)")
+    return "\n".join(lines)
+
+
+def _extra_command(sup: "Supervisor", cmd: Command, ts: int) -> str | None:
+    """Ma'lumot va kuzatuv ro'yxati buyruqlari. None — bu yerda ishlanmaydigan buyruq."""
+    from .universe import ALLOWED, ETFS, KR_LARGE_CAPS, US_LARGE_CAPS
+    a, sym = cmd.action, cmd.value
+    if a == "symbol":
+        return _symbol_text(sup, sym)
+    if a == "price":
+        h = _history(sup, sym)
+        if len(h) < 2:
+            return f"{sym}: narxni olib bo'lmadi."
+        return (f"{sym} ({ALLOWED.get(sym, sym)}): {h[-1].close:.2f}, kunlik o'zgarish {_pct(h[-1].close, h[-2].close)} "
+                "(oxirgi yopilgan kun narxi)")
+    if a == "close_one":
+        if sup.execution.close_one(sym, ts, "foydalanuvchi buyrug'i"):
+            return f"{sym} virtual pozitsiyasi yopildi."
+        return f"{sym} bo'yicha ochiq pozitsiya yo'q."
+    if a == "manual_buy":
+        added = ""
+        if sym not in sup.cfg.symbols and len(sup.cfg.symbols) < MAX_WATCHLIST:
+            sup.cfg.symbols.append(sym)
+            added = f" {sym} kuzatuv ro'yxatiga qo'shildi: signal chiqishi bilan Abobey o'zi xarid qiladi."
+        return ("Qo'lda xarid qilmayman: har bir xarid faqat strategiya signali va risk limitlari bilan bo'ladi, "
+                "aks holda his-tuyg'u bilan savdo boshlanadi." + added + "\n\n" + _symbol_text(sup, sym))
+    if a == "watchlist":
+        return "Kuzatuv ro'yxati (" + str(len(sup.cfg.symbols)) + f"/{MAX_WATCHLIST}):\n" + "\n".join(
+            f"• {s} — {ALLOWED.get(s, s)}" for s in sup.cfg.symbols) + "\nQo'shish: \"AMZN qo'sh\", olib tashlash: \"AMZN olib tashla\""
+    if a == "watch_add":
+        if not sym:
+            return "Qaysi aksiyani qo'shay? Masalan: \"AMZN qo'sh\". Ro'yxat: \"kompaniyalar\"."
+        if sym in sup.cfg.symbols:
+            return f"{sym} allaqachon ro'yxatda."
+        if len(sup.cfg.symbols) >= MAX_WATCHLIST:
+            return f"Ro'yxat to'la ({MAX_WATCHLIST} ta). Avval birini olib tashlang."
+        sup.cfg.symbols.append(sym)
+        return f"{sym} ({ALLOWED[sym]}) kuzatuv ro'yxatiga qo'shildi. Keyingi tekshiruvda tahlil qilinadi."
+    if a == "watch_remove":
+        if not sym or sym not in sup.cfg.symbols:
+            return "Bu aksiya ro'yxatda yo'q. Ro'yxatni ko'rish: \"ro'yxat\"."
+        if len(sup.cfg.symbols) <= 1:
+            return "Ro'yxatda kamida bitta aksiya qolishi kerak."
+        sup.cfg.symbols.remove(sym)
+        note = " Ochiq pozitsiyasi stop-loss bilan himoyada qoladi." if sym in sup.broker.positions else ""
+        return f"{sym} ro'yxatdan olib tashlandi.{note}"
+    if a == "top":
+        rows = []
+        for s_ in sup.cfg.symbols:
+            m = _metrics(sup, s_)
+            if m:
+                rows.append((m["score"], s_, m))
+        if not rows:
+            return "Hali yetarli ma'lumot yo'q. Birinchi tekshiruvdan keyin qayta so'rang."
+        rows.sort(reverse=True)
+        out = ["Eng kuchli aksiyalar (trend + momentum reytingi):"]
+        for i, (sc, s_, m) in enumerate(rows[:7], 1):
+            state = "pozitsiyada" if s_ in sup.broker.positions else ("trend +" if m["trend_up"] else "trend −")
+            out.append(f"{i}. {s_}: 3 oy {_pct(m['px'], m['m3'])}, RSI {m['rsi']:.0f}, {state}")
+        out.append("Abobey faqat trend ijobiy va signal chiqqanda xarid qiladi. (Moliyaviy maslahat emas.)")
+        return "\n".join(out)
+    if a == "news":
+        items = sup.news.latest or []
+        if sym:
+            from .universe import NEWS_ALIASES
+            keys = [k.lower() for k in NEWS_ALIASES.get(sym, [])] + [sym.lower()]
+            items = [i for i in items if sym in (getattr(i, "tickers", None) or [])
+                     or any(k in i.title.lower() for k in keys)]
+        if not items:
+            return "Hozircha mos yangilik yo'q (yangiliklar har tekshiruvda yangilanadi)."
+        items = sorted(items, key=lambda i: -abs(getattr(i, "score", 0.0)))[:6]
+        out = ["Muhim yangiliklar" + (f" ({sym})" if sym else "") + ":"]
+        for i in items:
+            out.append(f"• [{i.source}] {getattr(i, 'summary_uz', '') or i.title}")
+        return "\n".join(out)
+    if a == "trades":
+        trades = sup.journal.trades()[-10:]
+        if not trades:
+            return "Hali yopilgan savdo yo'q."
+        m = sup.cfg.money
+        out = ["Oxirgi savdolar:"]
+        for t in reversed(trades):
+            day = datetime.fromtimestamp(t.exit_ts / 1000, timezone.utc).strftime("%m-%d")
+            out.append(f"• {day} {t.symbol}: {t.entry:.2f} → {t.exit:.2f}, {m(t.pnl)} ({t.exit_reason})")
+        return "\n".join(out)
+    if a == "report":
+        from .analyzer import compute_stats
+        trades = sup.journal.trades()
+        st = compute_stats(trades, sup.journal.equity_curve())
+        eq, m = sup.broker.equity(), sup.cfg.money
+        pf = "∞" if st.profit_factor == float("inf") else f"{st.profit_factor:.2f}"
+        lines = [f"Hisobot (virtual):",
+                 f"Kapital: {m(eq)} ({(eq / sup.cfg.starting_cash - 1) * 100:+.2f}%)",
+                 f"Savdolar: {st.trades}, yutuq foizi {st.win_rate:.0f}%, profit factor {pf}",
+                 f"Maksimal pasayish: {st.max_drawdown_pct:.1f}%"]
+        if st.trades < 30:
+            lines.append("Savdolar hali kam (30 dan kam) — xulosa uchun erta.")
+        return "\n".join(lines)
+    if a == "strategy":
+        c, r = sup.cfg.strategy, sup.cfg.risk
+        return ("Strategiya: trendga ergashish (faqat xarid, leverage yo'q).\n"
+                f"• Kirish: EMA{c.fast_ema} EMA{c.slow_ema} dan yuqoriga kesib o'tganda, RSI {c.rsi_min_entry:.0f}–{c.rsi_max_entry:.0f}\n"
+                f"• Stop-loss: kirish − {c.atr_stop_mult:g}×ATR; maqsad: {c.reward_risk:g}R\n"
+                f"• Bitta savdoda risk: {r.risk_per_trade_pct}%, kunlik zarar chegarasi {r.daily_loss_limit_pct}%, "
+                f"umumiy pasayish {r.max_drawdown_pct}% bo'lsa to'xtaydi\n"
+                "• Faqat yirik ishonchli kompaniyalar, yomon yangilikda kirmaydi.\n"
+                "Maqsad: kichik, barqaror o'sish. Kunlik katta foyda va'da qilinmaydi.")
+    if a == "universe":
+        fmt = lambda d: ", ".join(d)  # noqa: E731
+        return ("Ruxsat etilgan kompaniyalar:\nAQSh: " + fmt(US_LARGE_CAPS) + "\nKoreya: " +
+                ", ".join(f"{k} ({v})" for k, v in KR_LARGE_CAPS.items()) + "\nETF: " + fmt(ETFS) +
+                "\nKuzatuvga qo'shish: \"AMZN qo'sh\"")
+    return None
 
 
 def status_text(sup: "Supervisor") -> str:
