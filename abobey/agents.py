@@ -113,6 +113,7 @@ class RiskAgent(Agent):
         self.cfg, self.broker = cfg, broker
         self.controls = controls or Controls()
         self.perf_mult = 1.0
+        self.size_fn = None   # Makro agent: qo'rquv yuqori bo'lsa hajmni kamaytiradi
         self.news_state: dict[str, dict] = {}
         self.rm = RiskManager(cfg.risk, cfg.starting_cash)
         bus.subscribe("proposal.vetted", self.on_proposal)
@@ -142,7 +143,7 @@ class RiskAgent(Agent):
         d = m.data
         block = self._news_blocks.get(d["symbol"])
         self.rm.set_news_block(bool(block), block or "")
-        self.rm.state.risk_multiplier = self.perf_mult * self.controls.risk_scale
+        self.rm.state.risk_multiplier = self.perf_mult * self.controls.risk_scale * (self.size_fn(m.ts) if self.size_fn else 1.0)
         dec = self.rm.check_entry(self.broker.equity(), self.broker.cash, len(self.broker.positions), d["price"], d["stop"])
         qty = dec.qty
         if dec.allowed and not self.cfg.risk.allow_fractional:
@@ -269,6 +270,67 @@ class EarningsAgent(Agent):
 DAY_MS_ = 86_400_000
 
 
+class MacroAgent(Agent):
+    """Makro agent: butun bozor kayfiyatini kuzatadi. VIX ("qo'rquv indeksi") Fed qarorlari, inflyatsiya
+    (CPI) va inqiroz kunlarida ko'tariladi; S&P 500 ning 200 kunlik o'rtachasi esa umumiy trendni ko'rsatadi."""
+
+    name, role = "macro", "Bozor rejimi: VIX va S&P 500 trendi"
+
+    def __init__(self, bus: Bus, cfg: Config):
+        super().__init__(bus)
+        self.cfg = cfg
+        self.vix: list = []          # (ts, close)
+        self.spy: list = []          # (ts, close, ema200)
+
+    def set_vix(self, candles) -> None:
+        self.vix = [(c.ts, c.close) for c in candles]
+
+    def set_spy(self, candles) -> None:
+        from .indicators import ema
+        closes = [c.close for c in candles]
+        e = ema(closes, 200)
+        self.spy = [(c.ts, c.close, e[i]) for i, c in enumerate(candles)]
+
+    @staticmethod
+    def _at(series, ts):
+        import bisect
+        i = bisect.bisect_right(series, (ts, float("inf"))) - 1
+        return series[i] if i >= 0 else None
+
+    def vix_at(self, ts: int) -> float | None:
+        v = self._at(self.vix, ts)
+        return v[1] if v else None
+
+    def spy_ok(self, ts: int) -> bool | None:
+        v = self._at(self.spy, ts) if self.spy else None
+        if not v or v[2] is None or v[2] != v[2]:  # o'rtacha hali hisoblanmagan
+            return None
+        return v[1] >= v[2]
+
+    def size_mult(self, ts: int) -> float:
+        half, v = self.cfg.strategy.macro_vix_half, self.vix_at(ts)
+        return 0.5 if half > 0 and v is not None and v >= half else 1.0
+
+    def gate(self, d: dict, ts: int) -> str | None:
+        c = self.cfg.strategy
+        v = self.vix_at(ts)
+        if c.macro_vix_block > 0 and v is not None and v >= c.macro_vix_block:
+            return f"bozorda qo'rquv yuqori (VIX {v:.0f}), xarid kutiladi"
+        if c.macro_spy_filter and self.spy_ok(ts) is False:
+            return "S&P 500 200 kunlik o'rtachadan past (pasayish bozori)"
+        return None
+
+    def summary(self, ts: int) -> str:
+        v, ok = self.vix_at(ts), self.spy_ok(ts)
+        parts = []
+        if v is not None:
+            mood = "xotirjam" if v < 18 else "normal" if v < 25 else "xavotirli" if v < 30 else "qo'rquv"
+            parts.append(f"VIX {v:.0f} ({mood})")
+        if ok is not None:
+            parts.append("S&P 500 o'sish trendida" if ok else "S&P 500 pasayish trendida")
+        return ", ".join(parts) or "bozor ma'lumoti hali yo'q"
+
+
 class PerformanceAgent(Agent):
     name, role = "performance", "Savdo jurnali va o'z-o'zini tahlil (riskni moslash)"
 
@@ -341,8 +403,11 @@ class Supervisor(Agent):
         self.news = NewsAgent(self.bus, cfg, use_ai=news_ai)
         self.earnings = EarningsAgent(self.bus, cfg, self.broker, self.controls)
         self.security.gates.append(("earnings", "Hisobot agenti", self.earnings.gate))
+        self.macro = MacroAgent(self.bus, cfg)
+        self.security.gates.append(("macro", "Makro agent", self.macro.gate))
+        self.risk.size_fn = self.macro.size_mult
         self.agents: list[Agent] = [self.news, self.analyst, self.security, self.risk, self.execution, self.performance,
-                                    self.earnings]
+                                    self.earnings, self.macro]
         self.halted = False
         self.pending: Command | None = None   # tasdiq kutayotgan buyruq
         self.config_path: str | None = None
@@ -691,6 +756,7 @@ def status_text(sup: "Supervisor") -> str:
     lines = [f"Kapital: {m(eq)} ({ret:+.2f}%), naqd: {m(sup.broker.cash)}",
              f"Boshlang'ich: {m(sup.cfg.starting_cash)} (virtual pul)",
              f"Rejim: {MODES[sup.controls.mode]}",
+             "Bozor (Makro agent): " + sup.macro.summary(int(datetime.now(timezone.utc).timestamp() * 1000)),
              f"Risk: savdoga {sup.cfg.risk.risk_per_trade_pct * sup.controls.risk_scale * sup.risk.perf_mult:.2f}%"]
     if sup.halted:
         lines.append("DIQQAT: agent to'xtatilgan — " + sup.risk.rm.state.halt_reason)
@@ -746,6 +812,12 @@ def advice_text(sup: "Supervisor") -> str:
 def backtest(cfg: Config, data: dict[str, list[Candle]], journal: Journal | None = None) -> Supervisor:
     sup = Supervisor(cfg, journal)
     from .events import estimate_earnings
+    data = dict(data)
+    macro = {k: data.pop(k) for k in ("^VIX",) if k in data}
+    if "^VIX" in macro:
+        sup.macro.set_vix(macro["^VIX"])
+    if "SPY" in data:
+        sup.macro.set_spy(data["SPY"])
     for sym, cs in data.items():  # hisobot sanalari oldindan ma'lum bo'ladi (kalendar), shuning uchun butun tarixdan
         sup.earnings.known[sym] = estimate_earnings(cs)
     warm = sup.analyst.strategy.warmup

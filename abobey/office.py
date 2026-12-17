@@ -24,6 +24,7 @@ AGENTS = {
     "execution": "Ijrochi",
     "performance": "Hisobchi",
     "earnings": "Hisobot agenti",
+    "macro": "Makro agent",
 }
 IDLE_AFTER = 90  # soniya: shundan keyin agent "dam olyapti"
 
@@ -129,6 +130,7 @@ def idle_texts(sup) -> dict:
         "execution": "savdo yo'q (faqat kuzatish)" if mode in ("watch_only", "paused") else "buyurtma kutmoqda",
         "performance": f"kapital: {cfg.money(sup.broker.equity()).split(' (')[0]}",
         "earnings": _earnings_idle(sup),
+        "macro": sup.macro.summary(int(time.time() * 1000)),
     }
 
 

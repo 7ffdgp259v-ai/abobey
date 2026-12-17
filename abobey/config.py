@@ -34,6 +34,9 @@ class StrategyConfig:
     entry_mode: str = "cross"            # "cross": faqat EMA kesishgan kuni; "trend": trend davomida pullback'dan keyin ham
     earnings_block_days: int = 0         # >0: hisobotgacha shuncha kun qolganda yangi xarid yo'q (Hisobot agenti)
     earnings_exit_days: int = 0          # >0: hisobotgacha shuncha kun qolganda ochiq pozitsiyadan chiqish
+    macro_vix_block: float = 30.0        # >0: VIX shundan yuqori bo'lsa yangi xarid yo'q (Makro agent)
+    macro_vix_half: float = 0.0          # >0: VIX shundan yuqori bo'lsa pozitsiya hajmi yarmi
+    macro_spy_filter: bool = True        # True: S&P 500 (SPY) 200 kunlik o'rtachadan past bo'lsa xarid yo'q
     trail_atr_mult: float = 0.0          # >0: trailing stop = eng yuqori yopilish - N*ATR (faqat yuqoriga suriladi)
 
 
