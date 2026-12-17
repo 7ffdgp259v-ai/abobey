@@ -1,6 +1,6 @@
 """GitHub'dan avtomatik yangilanish.
 
-Abobey ishlab turganda har UPDATE_EVERY soniyada `git fetch` qiladi. GitHub'da yangi
+Abobey ishlab turganda har daqiqada (UPDATE_EVERY) `git fetch` qiladi. GitHub'da yangi
 o'zgarish (merge qilingan PR) bo'lsa, main.py 10-kod bilan chiqadi va start.sh
 `git pull` qilib Abobey'ni qayta ishga tushiradi. Papka git'ga ulanmagan bo'lsa yoki
 ABOBEY_AUTO_UPDATE=0 bo'lsa, hech narsa qilmaydi.
@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 UPDATE_EXIT_CODE = 10
-UPDATE_EVERY = 600
+UPDATE_EVERY = 60
 
 
 def _git(*args: str, timeout: int = 60) -> str:
@@ -41,3 +41,17 @@ def update_available() -> bool:
         return _git("merge-base", "HEAD", upstream) == head
     except Exception:
         return False
+
+
+UPDATE_WORDS = {"yangilan", "yangila", "yangilash", "update", "/update", "/yangilan"}
+
+
+def is_update_command(text: str) -> bool:
+    return text.strip().lower().rstrip("!.") in UPDATE_WORDS
+
+
+def current_version() -> str:
+    try:
+        return _git("log", "-1", "--format=%h %s")
+    except Exception:
+        return "noma'lum"

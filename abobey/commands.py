@@ -108,5 +108,6 @@ HELP = (
     "• holat — kapital va pozitsiyalar\n"
     "• kapital 200000 — virtual kapitalni o'zgartirish (wonda)\n"
     "• maslahat — aksiyalar bo'yicha tahlil\n"
+    "• yangilan — GitHub'dagi eng so'nggi versiyaga darhol yangilanish\n"
     "Eslatma: hozir faqat virtual pul bilan ishlayman."
 )
