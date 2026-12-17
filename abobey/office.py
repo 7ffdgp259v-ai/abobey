@@ -25,6 +25,7 @@ AGENTS = {
     "performance": "Hisobchi",
     "earnings": "Hisobot agenti",
     "macro": "Makro agent",
+    "critic": "Tanqidchi",
 }
 IDLE_AFTER = 90  # soniya: shundan keyin agent "dam olyapti"
 
@@ -57,6 +58,7 @@ class OfficeTracker:
                 self.set("news", f"{sym} yangiliklarini o'qidi: normal")
         elif topic == "proposal":
             self.set("analyst", f"{sym} sotib olishni taklif qildi", "work", event=True)
+            self.set("critic", f"{sym}: qarshi dalil izlayapti")
             self.set("security", f"{sym} taklifini tekshiryapti")
         elif topic == "proposal.vetted":
             self.set("security", f"{sym}: ruxsat berdi")
@@ -81,6 +83,8 @@ class OfficeTracker:
                 self.set("earnings", f"{sym}: hisobotga {days:.0f} kun! Ehtiyot", "alert")
             else:
                 self.set("earnings", f"{sym}: hisobotga ~{days:.0f} kun")
+        elif topic == "critic.note":
+            self.set("critic", f"{sym}: e'tiroz — {d.get('objections', [''])[0]}"[:90], "work", event=True)
         elif topic == "risk.adjust":
             self.set("performance", d.get("note", "riskni moslashtirdi")[:90], "work", event=True)
         elif topic == "halt":
@@ -131,6 +135,7 @@ def idle_texts(sup) -> dict:
         "performance": f"kapital: {cfg.money(sup.broker.equity()).split(' (')[0]}",
         "earnings": _earnings_idle(sup),
         "macro": sup.macro.summary(int(time.time() * 1000)),
+        "critic": "har bir xarid g'oyasini tekshiradi",
     }
 
 

@@ -37,6 +37,8 @@ class StrategyConfig:
     macro_vix_block: float = 30.0        # >0: VIX shundan yuqori bo'lsa yangi xarid yo'q (Makro agent)
     macro_vix_half: float = 0.0          # >0: VIX shundan yuqori bo'lsa pozitsiya hajmi yarmi
     macro_spy_filter: bool = True        # True: S&P 500 (SPY) 200 kunlik o'rtachadan past bo'lsa xarid yo'q
+    critic_min_objections: int = 0      # >0: Tanqidchi shuncha e'tiroz topsa xarid to'xtatiladi
+    critic_max_extension_atr: float = 4.0  # narx EMA50 dan shuncha ATR yuqori bo'lsa: "quvib ketish"
     trail_atr_mult: float = 0.0          # >0: trailing stop = eng yuqori yopilish - N*ATR (faqat yuqoriga suriladi)
 
 
