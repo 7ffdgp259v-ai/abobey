@@ -331,6 +331,53 @@ class MacroAgent(Agent):
         return ", ".join(parts) or "bozor ma'lumoti hali yo'q"
 
 
+class CriticAgent(Agent):
+    """Tanqidchi: har bir xarid g'oyasiga qarshi dalil izlaydi. Yetarlicha e'tiroz bo'lsa, xaridni to'xtatadi."""
+
+    name, role = "critic", "Har bir xaridga qarshi dalil izlash (ikkinchi fikr)"
+
+    def __init__(self, bus: Bus, cfg: Config, history: dict, macro: "MacroAgent"):
+        super().__init__(bus)
+        self.cfg, self.history, self.macro = cfg, history, macro
+        self.last: dict = {}
+
+    def objections(self, sym: str, ts: int) -> list[str]:
+        from .indicators import atr, ema
+        h = self.history.get(sym) or []
+        if len(h) < 70:
+            return []
+        c = self.cfg.strategy
+        closes = [x.close for x in h]
+        px = closes[-1]
+        out = []
+        a = atr([x.high for x in h], [x.low for x in h], closes, c.atr_period)[-1]
+        e50 = ema(closes, c.fast_ema)[-1]
+        if a and e50 and (px - e50) / a > c.critic_max_extension_atr:
+            out.append(f"narx o'rtachadan juda uzoqlashgan ({(px - e50) / a:.1f} ATR), quvib ketish xavfi")
+        r3 = px / closes[-64] - 1
+        spy = [x for x in self.macro.spy if x[0] <= ts][-64:]
+        if len(spy) == 64 and spy[0][1]:
+            r_spy = spy[-1][1] / spy[0][1] - 1
+            if r3 < r_spy:
+                out.append(f"3 oyda bozordan sust ({r3 * 100:+.1f}% vs S&P {r_spy * 100:+.1f}%)")
+        if min(closes[-5:]) < closes[-6] * 0.93:
+            out.append("oxirgi kunlarda keskin tushish bo'lgan")
+        vols = [x.volume for x in h[-21:-1] if x.volume]
+        if vols and h[-1].volume and h[-1].volume < 0.6 * (sum(vols) / len(vols)):
+            out.append("signal kuni savdo hajmi past (ishonch kam)")
+        return out
+
+    def gate(self, d: dict, ts: int) -> str | None:
+        obj = self.objections(d["symbol"], ts)
+        self.last[d["symbol"]] = obj
+        n = self.cfg.strategy.critic_min_objections
+        if n > 0 and len(obj) >= n:
+            return "; ".join(obj)
+        if obj:
+            self.say("critic.note", ts, symbol=d["symbol"], objections=obj)
+        return None
+
+
 class PerformanceAgent(Agent):
     name, role = "performance", "Savdo jurnali va o'z-o'zini tahlil (riskni moslash)"
 
@@ -406,8 +453,10 @@ class Supervisor(Agent):
         self.macro = MacroAgent(self.bus, cfg)
         self.security.gates.append(("macro", "Makro agent", self.macro.gate))
         self.risk.size_fn = self.macro.size_mult
+        self.critic = CriticAgent(self.bus, cfg, self.history, self.macro)
+        self.security.gates.append(("critic", "Tanqidchi", self.critic.gate))
         self.agents: list[Agent] = [self.news, self.analyst, self.security, self.risk, self.execution, self.performance,
-                                    self.earnings, self.macro]
+                                    self.earnings, self.macro, self.critic]
         self.halted = False
         self.pending: Command | None = None   # tasdiq kutayotgan buyruq
         self.config_path: str | None = None

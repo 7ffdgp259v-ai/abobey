@@ -92,7 +92,9 @@ def _market_cycle(sup: Supervisor, src, last_ts: dict[str, int]) -> list[str]:
             sup.on_bar(sym, candles)
     after = set(sup.broker.positions)
     events += _earnings_notes(sup)
-    events += [f"Virtual XARID: {s}" for s in after - before]
+    for s in sorted(after - before):
+        obj = sup.critic.last.get(s) or []
+        events.append(f"Virtual XARID: {s}" + (("\nTanqidchi e'tirozi: " + "; ".join(obj)) if obj else ""))
     events += [f"Virtual SOTUV: {s}" for s in before - after]
     if sup.halted:
         events.append("DIQQAT: agent to'xtadi — " + sup.risk.rm.state.halt_reason)
