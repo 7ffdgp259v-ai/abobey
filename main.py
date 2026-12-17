@@ -98,6 +98,7 @@ def cmd_paper(cfg: Config, args) -> None:
     from zoneinfo import ZoneInfo
     src = data_source(cfg)
     sup = Supervisor(cfg, Journal(cfg.db_path), news_ai=True)
+    sup.data_source = src
     sup.config_path = args.config
     restored = sup.load_state()
     print("Yangiliklar tahlili:", sup.news.mode_text)
@@ -176,6 +177,7 @@ def cmd_chat(cfg: Config, args) -> None:
     sup = Supervisor(cfg, Journal(args.db or ":memory:"))
     if args.live_data:
         src = data_source(cfg)
+        sup.data_source = src
         for sym in cfg.symbols:
             sup.history[sym] = src.candles(sym, cfg.timeframe, limit=300)
             sup.broker.mark(sym, sup.history[sym][-1].close)
