@@ -141,9 +141,10 @@ class RiskAgent(Agent):
 class ExecutionAgent(Agent):
     name, role = "execution", "Virtual (paper) ijro, stop-loss va take-profit kuzatuvi"
 
-    def __init__(self, bus: Bus, broker: PaperBroker):
+    def __init__(self, bus: Bus, broker: PaperBroker, trail_atr_mult: float = 0.0, atr_period: int = 14):
         super().__init__(bus)
         self.broker = broker
+        self.trail, self.atr_period = trail_atr_mult, atr_period
         bus.subscribe("bar", self.on_bar)
         bus.subscribe("order", self.on_order)
 
@@ -160,6 +161,19 @@ class ExecutionAgent(Agent):
                 self._close(sym, min(pos.stop, bar.open), m.ts, "stop-loss")
             elif bar.high >= pos.target:
                 self._close(sym, max(pos.target, bar.open), m.ts, "take-profit")
+            elif self.trail > 0:
+                self._trail(pos, m.data["history"])
+
+    def _trail(self, pos, hist) -> None:
+        """Trailing stop: narx o'sgan sari stop ham yuqoriga suriladi (hech qachon pastga emas)."""
+        from .indicators import atr
+        since = [c for c in hist if c.ts >= pos.opened_ts]
+        if len(hist) <= self.atr_period or not since:
+            return
+        a = atr([c.high for c in hist], [c.low for c in hist], [c.close for c in hist], self.atr_period)[-1]
+        new = max(c.close for c in since) - self.trail * a
+        if new > pos.stop:
+            pos.stop = new
 
     def on_order(self, m: Message) -> None:
         d = m.data
@@ -248,7 +262,7 @@ class Supervisor(Agent):
         self.controls = Controls()
         self.history: dict[str, list[Candle]] = {}
         self.data_source = None  # main.py beradi: ro'yxatda yo'q aksiya so'ralganda narx yuklash uchun
-        self.execution = ExecutionAgent(self.bus, self.broker)
+        self.execution = ExecutionAgent(self.bus, self.broker, cfg.strategy.trail_atr_mult, cfg.strategy.atr_period)
         self.analyst = AnalystAgent(self.bus, cfg, self.broker, self.controls)
         self.security = SecurityAgent(self.bus, cfg, controls=self.controls)
         self.risk = RiskAgent(self.bus, cfg, self.broker, self.controls)
@@ -400,6 +414,10 @@ def handle_command(sup: "Supervisor", text: str, ts: int = 0) -> str:
 MAX_WATCHLIST = 15
 
 
+def _tgt(x: float) -> str:
+    return f"{x:.2f}" if x != float("inf") else "yo'q (trailing stop)"
+
+
 def _history(sup: "Supervisor", sym: str) -> list[Candle]:
     """Aksiya tarixi: avval xotiradan, bo'lmasa (ro'yxatda yo'q aksiya) internetdan yuklaydi."""
     h = sup.history.get(sym)
@@ -461,7 +479,7 @@ def _symbol_text(sup: "Supervisor", sym: str) -> str:
              f"Trend: {'o' + chr(39) + 'sish' if m['trend_up'] else 'pasayish'} (EMA{c.fast_ema} {m['fast']:.2f} / EMA{c.slow_ema} {m['slow']:.2f}), RSI {m['rsi']:.0f}"]
     if sym in sup.broker.positions:
         p = sup.broker.positions[sym]
-        lines.append(f"Pozitsiyada: kirish {p.entry:.2f}, natija {_pct(m['px'], p.entry)}, stop {p.stop:.2f}, maqsad {p.target:.2f}")
+        lines.append(f"Pozitsiyada: kirish {p.entry:.2f}, natija {_pct(m['px'], p.entry)}, stop {p.stop:.2f}, maqsad {_tgt(p.target)}")
     elif m["trend_up"] and m["rsi"] > c.rsi_max_entry:
         lines.append("Ko'rinish: trend kuchli, lekin narx qizib ketgan (RSI yuqori) — tushishini kutish ma'qul.")
     elif m["trend_up"]:
@@ -604,7 +622,7 @@ def status_text(sup: "Supervisor") -> str:
         for s, p in sup.broker.positions.items():
             px = sup.broker.last_prices.get(s, p.entry)
             lines.append(f"• {s}: {p.qty:.4g} dona ({m(p.qty * px)}), kirish {p.entry:.2f}, hozir {px:.2f} "
-                         f"({(px / p.entry - 1) * 100:+.1f}%), stop {p.stop:.2f}, maqsad {p.target:.2f}")
+                         f"({(px / p.entry - 1) * 100:+.1f}%), stop {p.stop:.2f}, maqsad {_tgt(p.target)}")
     else:
         lines.append("Ochiq pozitsiya yo'q.")
     return "\n".join(lines)
@@ -630,7 +648,7 @@ def advice_text(sup: "Supervisor") -> str:
         news_txt = ("yangiliklar: XAVF — " + news["reason"]) if news and news["block"] else "yangiliklar: normal"
         if sym in sup.broker.positions:
             p = sup.broker.positions[sym]
-            view = f"pozitsiyada; stop {p.stop:.2f}, maqsad {p.target:.2f}"
+            view = f"pozitsiyada; stop {p.stop:.2f}, maqsad {_tgt(p.target)}"
         elif f > s_ and c.rsi_min_entry <= r <= c.rsi_max_entry:
             view = f"trend ijobiy, lekin kirish faqat yangi kesishuvda; taxminiy stop {px - c.atr_stop_mult * a:.2f}"
         elif f > s_ and r > c.rsi_max_entry:

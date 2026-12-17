@@ -9,8 +9,8 @@ from pathlib import Path
 @dataclass
 class RiskConfig:
     risk_per_trade_pct: float = 1.0      # bitta savdoda kapitalning necha foizi xavf ostida
-    max_position_pct: float = 25.0       # bitta pozitsiya kapitalning ko'pi bilan necha foizi
-    max_open_positions: int = 3
+    max_position_pct: float = 20.0       # bitta pozitsiya kapitalning ko'pi bilan necha foizi
+    max_open_positions: int = 5          # backtest: 5 ta pozitsiya ikkala davrda ham 3 tadan yaxshi
     daily_loss_limit_pct: float = 3.0    # kunlik zarar shu foizga yetsa, kun oxirigacha savdo yo'q
     max_drawdown_pct: float = 10.0       # cho'qqidan tushish shu foizga yetsa, agent to'xtaydi (kill switch)
     max_trades_per_day: int = 4
@@ -30,14 +30,17 @@ class StrategyConfig:
     rsi_min_entry: float = 45.0
     atr_period: int = 14
     atr_stop_mult: float = 3.0           # stop-loss = kirish - 3*ATR
-    reward_risk: float = 3.0             # take-profit = 3R
+    reward_risk: float = 3.0             # take-profit = 3R (0 = maqsad yo'q, foydani trailing stop himoya qiladi)
+    entry_mode: str = "cross"            # "cross": faqat EMA kesishgan kuni; "trend": trend davomida pullback'dan keyin ham
+    trail_atr_mult: float = 0.0          # >0: trailing stop = eng yuqori yopilish - N*ATR (faqat yuqoriga suriladi)
 
 
 @dataclass
 class Config:
     mode: str = "paper"                  # faqat "paper". "live" kod ichida bloklangan
     market: str = "stocks"               # "stocks" (Yahoo, kalitsiz) | "upbit" | ccxt birja nomi
-    symbols: list[str] = field(default_factory=lambda: ["AAPL", "MSFT", "NVDA", "GOOGL", "SPY"])
+    symbols: list[str] = field(default_factory=lambda: [
+        "AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "JPM", "V", "JNJ", "PG", "KO", "SPY"])
     timeframe: str = "1d"
     currency: str = "USD"
     starting_cash: float = 1000.0        # kichik kapital (hisob valyutasida, USD)
