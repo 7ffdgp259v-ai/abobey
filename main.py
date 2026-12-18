@@ -131,6 +131,9 @@ def cmd_paper(cfg: Config, args) -> None:
     src = data_source(cfg)
     sup = Supervisor(cfg, Journal(cfg.db_path), news_ai=True)
     sup.data_source = src
+    from abobey.brain import ClaudeBrain
+    sup.brain = ClaudeBrain(model=cfg.news_ai_model)
+    print("Suhbat:", "Claude miyasi yoqilgan" if sup.brain.enabled else "qoidalar asosida (Claude uchun: bash start.sh --claude)")
     sup.config_path = args.config
     restored = sup.load_state()
     print("Yangiliklar tahlili:", sup.news.mode_text)
@@ -162,6 +165,8 @@ def cmd_paper(cfg: Config, args) -> None:
     while True:
         try:
             now = time.time()
+            if sup.scan_requested:
+                sup.scan_requested, next_market = False, 0.0
             if now >= next_market and not sup.halted:
                 for e in _market_cycle(sup, src, last_ts):
                     out(e)

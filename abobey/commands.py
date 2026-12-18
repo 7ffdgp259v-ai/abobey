@@ -117,6 +117,15 @@ def parse(text: str) -> Command:
             return Command("capital", v * mult)
     if t in ("ha", "xa", "yes", "tasdiq", "tasdiqlayman", "ok", "ha tasdiqlayman"):
         return Command("confirm")
+    # "Ko'proq ishla", "nega turibsan", "hozir tekshir"
+    if has("hozir tekshir", "darhol tekshir", "qayta tekshir", "scan", "bozorni tekshir"):
+        return Command("scan")
+    if has("foydaga kir", "foyda qil", "foyda ol", "ko'proq ishla", "koproq ishla", "pul ishla", "pul top",
+           "faolroq", "faol bo'l", "harakat qil", "tezroq", "daromad qil", "ishlab ber", "work harder"):
+        return Command("push")
+    if not find_symbol(text) and has("nega", "nima uchun", "why", "qilmayapsan", "qilmayapti", "turibdi", "turibsan", "o'zgarmayapti",
+           "ozgarmayapti", "bo'sh tur", "nima bo'lyapti", "nima qilyapsan"):
+        return Command("why")
     # Kuzatuv ro'yxati: qo'shish / olib tashlash
     sym = find_symbol(text)
     if has("qo'sh", "qosh", "add") and (sym or has("ro'yxat", "kuzatuv")):
@@ -195,6 +204,10 @@ HELP = (
     "• AAPL sot — bitta pozitsiyani yopish\n"
     "• kapital 200000 — virtual kapitalni o'zgartirish (wonda)\n"
     "• maslahat — aksiyalar bo'yicha tahlil\n"
+    "• foydaga kir / ko'proq ishla — bozorni darhol tekshirish va nima to'sib turganini aytish\n"
+    "• nega? — nega savdo qilinmayotganini tushuntirish\n"
+    "• hozir tekshir — bozorni darhol qayta tekshirish\n"
+    "Istalgan savolni oddiy gap bilan ham yozishingiz mumkin (Claude yoqilgan bo'lsa yanada aqlli javob beraman).\n"
     "• yangilan — GitHub'dagi eng so'nggi versiyaga darhol yangilanish\n"
     "Eslatma: hozir faqat virtual pul bilan ishlayman."
 )
