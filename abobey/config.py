@@ -39,6 +39,7 @@ class StrategyConfig:
     macro_spy_filter: bool = True        # True: S&P 500 (SPY) 200 kunlik o'rtachadan past bo'lsa xarid yo'q
     critic_min_objections: int = 0      # >0: Tanqidchi shuncha e'tiroz topsa xarid to'xtatiladi
     critic_max_extension_atr: float = 4.0  # narx EMA50 dan shuncha ATR yuqori bo'lsa: "quvib ketish"
+    alt_only_risk_off: bool = True       # True: oltin/obligatsiya/dollar/bitkoin ETF faqat aksiya bozori tushganda olinadi
     trail_atr_mult: float = 0.0          # >0: trailing stop = eng yuqori yopilish - N*ATR (faqat yuqoriga suriladi)
 
 
@@ -47,7 +48,8 @@ class Config:
     mode: str = "paper"                  # faqat "paper". "live" kod ichida bloklangan
     market: str = "stocks"               # "stocks" (Yahoo, kalitsiz) | "upbit" | ccxt birja nomi
     symbols: list[str] = field(default_factory=lambda: [
-        "AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "JPM", "V", "JNJ", "PG", "KO", "SPY"])
+        "AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "JPM", "V", "JNJ", "PG", "KO", "SPY",
+        "GLD", "TLT", "UUP", "IBIT"])
     timeframe: str = "1d"
     currency: str = "USD"
     starting_cash: float = 1000.0        # kichik kapital (hisob valyutasida, USD)
