@@ -450,6 +450,8 @@ class Supervisor(Agent):
         # tartib muhim: avval ijro agenti stop-loss'ni tekshiradi, keyin tahlilchi yangi signal beradi
         self.controls = Controls()
         self.history: dict[str, list[Candle]] = {}
+        self.scan_requested = False  # "hozir tekshir": main.py keyingi aylanishda bozorni darhol tekshiradi
+        self.brain = None            # ClaudeBrain (ixtiyoriy): erkin gapni tushunish
         self.data_source = None  # main.py beradi: ro'yxatda yo'q aksiya so'ralganda narx yuklash uchun
         self.execution = ExecutionAgent(self.bus, self.broker, cfg.strategy.trail_atr_mult, cfg.strategy.atr_period)
         self.analyst = AnalystAgent(self.bus, cfg, self.broker, self.controls)
@@ -577,6 +579,12 @@ def handle_command(sup: "Supervisor", text: str, ts: int = 0) -> str:
     """Foydalanuvchi matnini buyruqqa aylantiradi va bajaradi. Xavfsizlik limitlari o'zgarmaydi."""
     cmd: Command = parse(text)
     sup.office.on_message("command", "user", {"text": text})
+    control = {"set_mode", "close_all", "close_one", "capital", "confirm", "risk", "refuse", "watch_add", "watch_remove"}
+    free_text = cmd.action == "unknown" or cmd.note.startswith('"') or (len(text.split()) >= 4 and cmd.action not in control)
+    if free_text and sup.brain is not None and sup.brain.enabled:
+        smart = _brain_answer(sup, text, ts)
+        if smart:
+            return smart
     sup.journal.log(ts, "command", f"{text!r} -> {cmd.action} {cmd.value or ''}")
     pending, sup.pending = sup.pending, None
     if cmd.action == "confirm":
@@ -706,10 +714,93 @@ def _symbol_text(sup: "Supervisor", sym: str) -> str:
     return "\n".join(lines)
 
 
+def why_text(sup: "Supervisor") -> str:
+    """Nega savdo qilinmayapti (yoki nima qilinyapti): agentlarning hozirgi to'siqlari."""
+    now = int(datetime.now(timezone.utc).timestamp() * 1000)
+    r, m = sup.cfg.risk, sup.cfg.money
+    out = []
+    eq = sup.broker.equity()
+    chg = eq - sup.cfg.starting_cash
+    if sup.broker.positions:
+        out.append(f"Ochiq pozitsiyalar: {', '.join(sup.broker.positions)}. Kapital o'zgarishi ({m(chg)}) shu pozitsiyalar narxidan.")
+    else:
+        out.append(f"Hozir ochiq pozitsiya yo'q, pul naqd turibdi. Kapitaldagi kichik farq ({m(chg)}) "
+                   "oldingi savdolar komissiyasi yoki dollar/won kursi o'zgarishidan.")
+    if sup.halted:
+        out.append("Agent favqulodda to'xtatilgan: " + sup.risk.rm.state.halt_reason)
+    if sup.controls.mode != "normal":
+        out.append(f"Siz rejimni o'zgartirgansiz: {MODES[sup.controls.mode]}. Qaytarish: \"savdo qil\".")
+    block = sup.macro.gate({"symbol": "SPY"}, now)
+    if block:
+        out.append(f"Makro agent aksiya xaridini to'xtatib turibdi: {block}. Shu paytda faqat oltin, "
+                   "obligatsiya, dollar va bitkoin ETF'lari ko'riladi.")
+    if len(sup.broker.positions) >= r.max_open_positions:
+        out.append(f"Pozitsiyalar soni chegarada ({r.max_open_positions}).")
+    up, near = [], []
+    for s_ in sup.cfg.symbols:
+        mt = _metrics(sup, s_)
+        if mt and mt["trend_up"]:
+            up.append(s_)
+        elif mt and mt["fast"] > mt["slow"] * 0.97:
+            near.append(s_)
+    if up:
+        out.append(f"O'sish trendidagi aktivlar: {', '.join(up[:8])}. Lekin Abobey faqat yangi trend boshlanganda "
+                   "(EMA kesishuvi) kiradi: kech kirish 10 yillik sinovda foydani kamaytirgan.")
+    if near:
+        out.append(f"Signalga yaqinlari: {', '.join(near[:6])} (trend burilishiga oz qoldi).")
+    rej = [msg for _, _, msg in sup.journal.events("rejected")][-3:]
+    if rej:
+        out.append("Oxirgi rad etilgan takliflar: " + " | ".join(x[:110] for x in rej))
+    out.append("Abobey signal bo'lmasa majburan savdo qilmaydi: bu kapitalni himoya qiladi.")
+    return "\n".join(out)
+
+
+def _brain_state(sup: "Supervisor") -> str:
+    return (status_text(sup) + "\n\nWHY NOT TRADING / BLOCKERS:\n" + why_text(sup) +
+            "\n\nWatchlist: " + ", ".join(sup.cfg.symbols))
+
+
+def _brain_answer(sup: "Supervisor", text: str, ts: int) -> str | None:
+    """Claude miyasi: erkin gapga javob + xavfsiz buyruqlar. Xato bo'lsa None (oddiy tushunishga qaytiladi)."""
+    from .brain import FORBIDDEN_ACTIONS
+    res = sup.brain.decide(text, _brain_state(sup))
+    if not res:
+        return None
+    reply, cmds = res
+    parts = [reply]
+    for c in cmds:
+        sub = parse(c)
+        if sub.action in FORBIDDEN_ACTIONS or sub.action in ("unknown", "help"):
+            continue
+        out = _extra_command(sup, sub, ts)
+        if out is None:
+            if sub.action == "set_mode":
+                sup.controls.mode = sub.value
+                out = f"Rejim: {MODES[sub.value]}."
+            elif sub.action == "status":
+                out = status_text(sup)
+            elif sub.action == "advice":
+                out = advice_text(sup)
+        if out and out not in parts:
+            parts.append(out)
+    return "\n\n".join(parts)
+
+
 def _extra_command(sup: "Supervisor", cmd: Command, ts: int) -> str | None:
     """Ma'lumot va kuzatuv ro'yxati buyruqlari. None — bu yerda ishlanmaydigan buyruq."""
     from .universe import ALLOWED, ALT_ETFS, ETFS, KR_LARGE_CAPS, US_LARGE_CAPS
     a, sym = cmd.action, cmd.value
+    if a == "why":
+        return why_text(sup)
+    if a == "scan":
+        sup.scan_requested = True
+        return "Jamoa bozorni hozir qayta tekshiradi (20 soniya ichida). Signal bo'lsa, limitlar ichida savdo qiladi va sizga yozadi."
+    if a == "push":
+        sup.scan_requested = True
+        if sup.controls.mode in ("watch_only", "paused", "sell_only"):
+            sup.controls.mode = "normal"
+        return ("Tushundim, ishga kirishdim: jamoa bozorni hozir qayta tekshiradi va signal bo'lsa darhol kiradi.\n"
+                "Halol aytsam, foydani majburlab bo'lmaydi. Hozir nima to'sib turibdi:\n\n" + why_text(sup))
     if a == "symbol":
         return _symbol_text(sup, sym)
     if a == "price":
