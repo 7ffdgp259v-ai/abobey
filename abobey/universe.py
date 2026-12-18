@@ -20,7 +20,19 @@ KR_LARGE_CAPS: dict[str, str] = {
 # Fond indekslari (ETF) — eng diversifikatsiyalangan, xavfi kamroq variant
 ETFS: dict[str, str] = {"SPY": "S&P 500 ETF", "QQQ": "Nasdaq-100 ETF"}
 
-ALLOWED: dict[str, str] = {**US_LARGE_CAPS, **KR_LARGE_CAPS, **ETFS}
+# Aksiya bo'lmagan aktivlar: faqat yirik, likvid ETF'lar orqali (to'g'ridan-to'g'ri kripto yoki forex yo'q, leverage yo'q).
+# Bozor tushganda ular ko'pincha boshqacha harakat qiladi, shuning uchun Makro agentning aksiya filtri ularga qo'llanmaydi.
+ALT_ETFS: dict[str, str] = {
+    "GLD": "Oltin (SPDR Gold Shares)",
+    "SLV": "Kumush (iShares Silver Trust)",
+    "TLT": "AQSh 20+ yillik davlat obligatsiyalari",
+    "IEF": "AQSh 7-10 yillik davlat obligatsiyalari",
+    "UUP": "AQSh dollari indeksi (valyuta)",
+    "IBIT": "Bitkoin ETF (BlackRock iShares)",
+}
+NON_EQUITY = set(ALT_ETFS)
+
+ALLOWED: dict[str, str] = {**US_LARGE_CAPS, **KR_LARGE_CAPS, **ETFS, **ALT_ETFS}
 
 # Kompaniya nomini yangiliklarda topish uchun
 NEWS_ALIASES: dict[str, list[str]] = {
@@ -31,4 +43,6 @@ NEWS_ALIASES: dict[str, list[str]] = {
     "UNH": ["unitedhealth"], "XOM": ["exxon"], "HD": ["home depot"], "AVGO": ["broadcom"],
     "005930.KS": ["samsung"], "000660.KS": ["sk hynix"], "005380.KS": ["hyundai"], "035420.KS": ["naver"],
     "051910.KS": ["lg chem"], "SPY": ["s&p 500", "wall street"], "QQQ": ["nasdaq"],
+    "GLD": ["gold", "oltin"], "SLV": ["silver", "kumush"], "TLT": ["treasury", "bond yields", "obligatsiya"],
+    "IEF": ["treasury"], "UUP": ["dollar index", "us dollar"], "IBIT": ["bitcoin", "bitkoin", "crypto"],
 }

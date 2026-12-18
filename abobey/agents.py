@@ -307,12 +307,21 @@ class MacroAgent(Agent):
             return None
         return v[1] >= v[2]
 
+    def risk_off(self, ts: int) -> bool:
+        v = self.vix_at(ts)
+        return self.spy_ok(ts) is False or (v is not None and v >= self.cfg.strategy.macro_vix_block > 0)
+
     def size_mult(self, ts: int) -> float:
         half, v = self.cfg.strategy.macro_vix_half, self.vix_at(ts)
         return 0.5 if half > 0 and v is not None and v >= half else 1.0
 
     def gate(self, d: dict, ts: int) -> str | None:
+        from .universe import NON_EQUITY
         c = self.cfg.strategy
+        if d.get("symbol") in NON_EQUITY:   # oltin, obligatsiya, dollar, bitkoin: aksiya bozori filtri qo'llanmaydi
+            if c.alt_only_risk_off and not self.risk_off(ts):
+                return "aksiya bozori yaxshi, himoya aktivlari faqat bozor tushganda olinadi"
+            return None
         v = self.vix_at(ts)
         if c.macro_vix_block > 0 and v is not None and v >= c.macro_vix_block:
             return f"bozorda qo'rquv yuqori (VIX {v:.0f}), xarid kutiladi"
@@ -481,6 +490,7 @@ class Supervisor(Agent):
         from .broker import Position
         raw = self.journal.get_state("portfolio")
         if not raw:
+            self._add_alt_etfs_once()
             return False
         d = json.loads(raw)
         self.broker.cash = d["cash"]
@@ -494,7 +504,17 @@ class Supervisor(Agent):
         st.halted = self.halted = d.get("halted", False)
         if d.get("symbols"):
             self.cfg.symbols = list(d["symbols"])
+        self._add_alt_etfs_once()
         return True
+
+    def _add_alt_etfs_once(self) -> None:
+        """Bir marta: himoya ETF'larini (oltin, obligatsiya, dollar, bitkoin) eski kuzatuv ro'yxatiga qo'shadi."""
+        if self.journal.get_state("alt_etfs_v1"):
+            return
+        for s in ("GLD", "TLT", "UUP", "IBIT"):
+            if s not in self.cfg.symbols:
+                self.cfg.symbols.append(s)
+        self.journal.set_state("alt_etfs_v1", "1")
 
     def reset_capital(self, krw: float, ts: int = 0) -> None:
         """Virtual hisobni yangi kapital bilan qaytadan boshlaydi (faqat paper)."""
@@ -599,7 +619,7 @@ def handle_command(sup: "Supervisor", text: str, ts: int = 0) -> str:
     return "Tushunmadim. \"yordam\" deb yozing, buyruqlar ro'yxatini ko'rsataman."
 
 
-MAX_WATCHLIST = 15
+MAX_WATCHLIST = 20
 
 
 def _tgt(x: float) -> str:
@@ -688,7 +708,7 @@ def _symbol_text(sup: "Supervisor", sym: str) -> str:
 
 def _extra_command(sup: "Supervisor", cmd: Command, ts: int) -> str | None:
     """Ma'lumot va kuzatuv ro'yxati buyruqlari. None — bu yerda ishlanmaydigan buyruq."""
-    from .universe import ALLOWED, ETFS, KR_LARGE_CAPS, US_LARGE_CAPS
+    from .universe import ALLOWED, ALT_ETFS, ETFS, KR_LARGE_CAPS, US_LARGE_CAPS
     a, sym = cmd.action, cmd.value
     if a == "symbol":
         return _symbol_text(sup, sym)
@@ -789,11 +809,14 @@ def _extra_command(sup: "Supervisor", cmd: Command, ts: int) -> str | None:
                 f"• Bitta savdoda risk: {r.risk_per_trade_pct}%, kunlik zarar chegarasi {r.daily_loss_limit_pct}%, "
                 f"umumiy pasayish {r.max_drawdown_pct}% bo'lsa to'xtaydi\n"
                 "• Faqat yirik ishonchli kompaniyalar, yomon yangilikda kirmaydi.\n"
+                "• Aksiya bozori tushganda (S&P 500 pasayishda yoki VIX>30) aksiya olmaydi, oltin (GLD), "
+                "obligatsiya (TLT), dollar (UUP) va bitkoin (IBIT) ETF'larida signal izlaydi.\n"
                 "Maqsad: kichik, barqaror o'sish. Kunlik katta foyda va'da qilinmaydi.")
     if a == "universe":
         fmt = lambda d: ", ".join(d)  # noqa: E731
         return ("Ruxsat etilgan kompaniyalar:\nAQSh: " + fmt(US_LARGE_CAPS) + "\nKoreya: " +
                 ", ".join(f"{k} ({v})" for k, v in KR_LARGE_CAPS.items()) + "\nETF: " + fmt(ETFS) +
+                "\nHimoya ETF'lari: " + ", ".join(f"{k} ({v})" for k, v in ALT_ETFS.items()) +
                 "\nKuzatuvga qo'shish: \"AMZN qo'sh\"")
     return None
 

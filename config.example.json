@@ -13,7 +13,11 @@
     "JNJ",
     "PG",
     "KO",
-    "SPY"
+    "SPY",
+    "GLD",
+    "TLT",
+    "UUP",
+    "IBIT"
   ],
   "timeframe": "1d",
   "currency": "USD",
